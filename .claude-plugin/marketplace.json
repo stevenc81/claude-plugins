@@ -5,6 +5,7 @@
   "plugins": [
     { "name": "orchestrate", "source": "./plugins/orchestrate" },
     { "name": "gemini", "source": "./plugins/gemini" },
+    { "name": "antigravity", "source": "./plugins/antigravity" },
     { "name": "show", "source": "./plugins/show" },
     { "name": "self-improve", "source": "./plugins/self-improve" },
     { "name": "specialists", "source": "./plugins/specialists" }

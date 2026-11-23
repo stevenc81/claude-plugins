@@ -102,7 +102,7 @@ export const MIN_HOOK_AGY_VERSION = [1, 5, 7];
 // The newest agy that this plugin was tested on, with tests/smoke-agy.mjs.
 // /gemini:setup warns on a newer one, so that someone runs the smoke test and
 // then raises this number.
-export const TESTED_AGY_VERSION = [1, 5, 7];
+export const TESTED_AGY_VERSION = [1, 5, 13];
 const SMOKE_TEST = fileURLToPath(new URL("../tests/smoke-agy.mjs", import.meta.url));
 
 // -1, 0 or 1 as the x.y.z in `version` is below, at or above `v`; null when
@@ -531,7 +531,7 @@ function listModels(cwd) {
 
 /**
  * Gemini quota from `agy --print=/usage --output-format=json`. Free; null on any failure.
- * agy reports "Gemini Models" (Hydrogen and Flash) and "Gemini 4 Argon" as separate groups.
+ * agy reports "Gemini Models" (Neon, Hydrogen and Flash) and "Gemini 4 Argon" as separate groups.
  * Both names contain "Gemini", so each group is matched by name, never by order.
  * Argon has a weekly limit only; `argon` is null when agy does not report it.
  */

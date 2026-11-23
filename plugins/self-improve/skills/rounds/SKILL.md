@@ -150,7 +150,7 @@ When a stop rule ends the loop, delete the watchdog. Then show TREND.md, the las
 
 Each step is best effort. If a step fails, write the failure in PROGRESS.md and go on. "Failures" does not apply here.
 
-1. Stop each job that this session started and that still runs. Stop a Codex job as conduct "Stop a Codex job" says, and every other job with TaskStop.
+1. Stop each job that this session started and that still runs. Stop a Codex or `antigravity` job as conduct "Stop a job" says, and every other job with TaskStop.
 2. Delete the watchdog.
 3. Tell the user what happened.
 

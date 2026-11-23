@@ -369,13 +369,16 @@ test("setup refuses --cwd, because agy runs only in its gated temp folder", asyn
 
 test("setup warns, and still runs, when agy is newer than the tested version", async () => {
   setRunReviewForTest(canaryOk);
-  setBinaryAvailableForTest(() => ({ available: true, detail: "1.5.8" }));
+  const tested = TESTED_AGY_VERSION.join(".");
+  const newer = [...TESTED_AGY_VERSION.slice(0, 2), TESTED_AGY_VERSION[2] + 1].join(".");
+  setBinaryAvailableForTest(() => ({ available: true, detail: newer }));
   const { out, exitCode } = await runSetup();
-  assert.match(out, /Warning: agy 1\.5\.8 is newer than 1\.5\.7, the version this plugin was tested on\. Run `node ".*smoke-agy\.mjs"`/);
+  assert.ok(out.includes(`Warning: agy ${newer} is newer than ${tested}, the version this plugin was tested on. Run \`node "`), out);
+  assert.match(out, /smoke-agy\.mjs"`/);
   assert.match(out, /Ready\. Try/);
   assert.notEqual(exitCode, 1);
   const json = JSON.parse((await runSetup(["--json"])).out);
-  assert.match(json.versionWarning, /newer than 1\.5\.7/);
+  assert.ok(json.versionWarning.includes(`newer than ${tested}`));
   assert.equal(json.promptOk, true);
   const smoke = json.versionWarning.match(/node "(.*)"/)[1];
   assert.ok(fs.existsSync(smoke), "the warning names a smoke test that exists");

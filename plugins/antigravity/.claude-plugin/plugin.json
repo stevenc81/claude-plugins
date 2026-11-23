@@ -1,0 +1,7 @@
+{
+  "name": "antigravity",
+  "description": "Run Gemini jobs through Antigravity CLI with the command line of codex exec, with commands in a sandbox.",
+  "author": {
+    "name": "stevenc81"
+  }
+}
