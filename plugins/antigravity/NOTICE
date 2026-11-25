@@ -10,7 +10,11 @@ You may obtain a copy of the License at
 
     http://www.apache.org/licenses/LICENSE-2.0
 
-The runner, the tool gate and the attachment copy are adapted from the gemini
-plugin in this repository (plugins/gemini), licensed under Apache-2.0.
+The runner, the tool gate, the attachment copy and the image export are
+adapted from the gemini plugin in this repository (plugins/gemini), licensed
+under Apache-2.0.
 Portions of that plugin's architecture, test patterns, and command layout
-are adapted from openai/codex-plugin-cc, also licensed under Apache-2.0.
+are adapted from openai/codex-plugin-cc, also licensed under Apache-2.0,
+which carries this notice:
+
+    Copyright 2026 OpenAI

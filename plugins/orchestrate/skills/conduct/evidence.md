@@ -202,7 +202,7 @@ Only "Low-cost mode" in SKILL.md uses these facts.
 
 The sections above state what each row lacks. Not stated there:
 
-- Debugging and Code review put Neon first. Bug Hunt ran Neon as a full agent in the Antigravity CLI, with commands. On the ask route (`/gemini:ask`), Neon runs no commands, cannot list folders, and reads only the files that the prompt names. On the exec route (`antigravity exec`), Neon runs commands in a sandbox, but reads only its roots (SKILL.md "Pick the model" rule 6). No test measures Neon in either setup.
+- Debugging and Code review put Neon first. Bug Hunt ran Neon as a full agent in the Antigravity CLI, with commands. On the ask route (`/gemini:ask`), Neon runs no commands, cannot list folders, and reads only the files that the prompt names. On the exec route (`antigravity exec`), Neon runs commands in a sandbox and its commands read the whole disk outside `agy`'s own folders, except in a job with `--untrusted` or `--search` (SKILL.md "How to call each vendor"). No test measures Neon in either setup.
 - Bug Hunt's test-2 doubts (see "Sources used") are open with the user since 2026-11-20, who asked to look for a second source for debugging.
 - WeirdML and MathArena do not list Neon yet.
 - Speed: AA measures each vendor's API. The time that `agy`, `codex exec` or a Claude Code teammate adds is not measured.

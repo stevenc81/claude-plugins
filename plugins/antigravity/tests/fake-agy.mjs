@@ -14,7 +14,12 @@
 //   hang          stay alive after the init event. On SIGTERM it writes `<record>.sigterm` and exits 143;
 //                 with `ignoreTerm` it stays alive; with `defaultTerm` it has no handler and dies by the signal
 //   leftover      seconds: before it ends, start a `sleep` that keeps this process's stdout and stderr open
+//   images        {name: text or {text, mode} or {size}}: files to write in $HOME/.gemini/antigravity-cli/brain/<conversation>/,
+//                 as agy's image subagent saves images. HOME is the test's temp home
+//   shell         a /bin/sh script to run in the run folder, with no sandbox, before the result: what a job could do
+//                 in a write root during the turn
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 
@@ -31,12 +36,20 @@ const askHook = (toolCall) => {
   return JSON.parse(r.stdout);
 };
 const hooks = (scenario.hooks ?? []).map(askHook);
-// The rewritten command gets a process group of its own, as agy gives it: its trap signals the whole group.
+// The rewritten command gets a process group of its own, as agy gives it: its cleanup signals the whole group.
 const commands = (scenario.commands ?? []).map((CommandLine) => {
   const { overwrite } = askHook({ name: "run_command", args: { CommandLine } });
   const r = spawnSync("/bin/sh", ["-c", `exec ${overwrite.CommandLine}`], { cwd: process.cwd(), detached: true, encoding: "utf8" });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 });
+for (const [name, value] of Object.entries(scenario.images ?? {})) {
+  const brain = path.join(os.homedir(), ".gemini", "antigravity-cli", "brain", conversation);
+  fs.mkdirSync(brain, { recursive: true });
+  const { text, mode, size } = typeof value === "string" ? { text: value } : value;
+  fs.writeFileSync(path.join(brain, name), size === undefined ? text : Buffer.alloc(size, 1));
+  if (mode !== undefined) fs.chmodSync(path.join(brain, name), mode);
+}
+if (scenario.shell) spawnSync("/bin/sh", ["-c", scenario.shell], { stdio: "ignore" });
 if (scenario.record) {
   const policy = JSON.parse(fs.readFileSync(path.join(process.cwd(), "control", "policy.json"), "utf8"));
   fs.writeFileSync(scenario.record, JSON.stringify({ argv, cwd: process.cwd(), stdin, hooks, commands, policy }));

@@ -2,11 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
-import { MAX_MEDIA_BYTES, findRunDir, hookCommand, newRunDir, openStateRoot, prepareTurn, pruneRuns, saveThread } from "../scripts/lib/run-folder.mjs";
+import { spawn, spawnSync } from "node:child_process";
+import { MAX_MEDIA_BYTES, copyRegularFile, findRunDir, lockRun, newRunDir, openStateRoot, prepareTurn, pruneRuns, replaceFile, saveThread } from "../scripts/lib/run-folder.mjs";
 import { policyFor } from "../scripts/lib/policy.mjs";
-import { profileText } from "../scripts/lib/sandbox.mjs";
-import { PLUGIN_ROOT, makeDirs, tempDir } from "./helpers.mjs";
+import { profileText, wrapCommand } from "../scripts/lib/sandbox.mjs";
+import { PLUGIN_ROOT, THREAD, isUsage, makeDirs, tempDir } from "./helpers.mjs";
 
 const USER_TMP = "/private/var/folders/xx/yy";
 const DAY = 24 * 60 * 60 * 1000;
@@ -16,13 +16,12 @@ function setup(t, mode = "read-only") {
   const [project, inputs] = makeDirs(base, "proj", "inputs");
   const stateRoot = openStateRoot({ ANTIGRAVITY_COMPANION_HOME: path.join(base, "state") }).root;
   const runDir = newRunDir(stateRoot);
-  const access = { mode, project, readRoots: [project], writeRoots: mode === "workspace-write" ? [project] : [], hidden: [stateRoot, path.join(base, "home", ".gemini")] };
+  const access = { mode, project, readRoots: [project], writeRoots: mode === "workspace-write" ? [project] : [], hidden: [stateRoot, path.join(base, "home", ".gemini")], guarded: [] };
   const policy = policyFor(access, runDir, { env: { PATH: "/usr/bin:/bin" } });
   const turn = (fields = {}) => prepareTurn(runDir, policy, { node: "/opt/node/bin/node", pluginRoot: PLUGIN_ROOT, userTmp: USER_TMP, cwd: inputs, ...fields });
   return { base, project, inputs, stateRoot, runDir, policy, turn };
 }
 
-const isUsage = (pattern) => (err) => err.reason === "usage" && err.exitCode === 2 && pattern.test(err.message);
 const isThread = (err) => err.reason === "thread" && err.exitCode === 2;
 
 test("the state root: ANTIGRAVITY_COMPANION_HOME overrides ~/.antigravity-companion, and it is made with runs/ and threads/", (t) => {
@@ -40,6 +39,17 @@ test("the state root: ANTIGRAVITY_COMPANION_HOME overrides ~/.antigravity-compan
     encoding: "utf8"
   });
   assert.equal(r.stdout.trim(), path.join(home, ".antigravity-companion"), r.stderr);
+});
+
+test("the state root gets mode 0700 at each call: a new one, and an existing one of another mode", (t) => {
+  const base = tempDir(t);
+  const root = path.join(base, "state");
+  const mode = () => fs.statSync(root).mode & 0o777;
+  openStateRoot({ ANTIGRAVITY_COMPANION_HOME: root });
+  assert.equal(mode(), 0o700, "a new state root");
+  fs.chmodSync(root, 0o755);
+  openStateRoot({ ANTIGRAVITY_COMPANION_HOME: root });
+  assert.equal(mode(), 0o700, "an existing one");
 });
 
 test("a state root that is a symlink: root is the real path, and asWritten is the link's own path, with the folders above it resolved", (t) => {
@@ -68,12 +78,11 @@ test("the layout of a run folder after prepareTurn", (t) => {
 
 test("the hook file: one PreToolUse hook for every tool, with the node, the gate and the policy in single quotes", (t) => {
   const { runDir, turn } = setup(t);
-  turn();
-  const command = `'/opt/node/bin/node' '${PLUGIN_ROOT}/scripts/tool-gate.mjs' '${runDir}/control/policy.json'`;
+  turn({ node: "/opt/n o'de/bin/node" });
+  const command = `'/opt/n o'\\''de/bin/node' '${PLUGIN_ROOT}/scripts/tool-gate.mjs' '${runDir}/control/policy.json'`;
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDir, ".agents", "hooks.json"), "utf8")), {
     "antigravity-gate": { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }] }
   });
-  assert.equal(hookCommand("/n o'de", "/plug in", "/run"), `'/n o'\\''de' '/plug in/scripts/tool-gate.mjs' '/run/control/policy.json'`);
 });
 
 test("the hook command runs with sh -c, also from a plugin root with a space and a quote in its path", (t) => {
@@ -91,7 +100,7 @@ test("the hook command runs with sh -c, also from a plugin root with a space and
   const out = JSON.parse(r.stdout);
   assert.equal(out.decision, "allow");
   assert.equal(out.overwrite.Cwd, project);
-  assert.ok(out.overwrite.CommandLine.startsWith(`/usr/bin/sandbox-exec -f '${policy.profile}' /usr/bin/env -i -C '${project}' 'PATH=/usr/bin:/bin' /bin/bash -c '`));
+  assert.equal(out.overwrite.CommandLine, wrapCommand("pwd", policy));
 });
 
 test("each turn writes the policy, the profile and the hook again, empties files/ and the gate log, and keeps scratch/", (t) => {
@@ -112,25 +121,24 @@ test("each turn writes the policy, the profile and the hook again, empties files
   assert.match(fs.readFileSync(path.join(runDir, ".agents", "hooks.json"), "utf8"), /'\/new\/node' '\/new\/plugin\/scripts\/tool-gate\.mjs'/);
 });
 
-test("a danger-full-access turn writes the policy and the hook, and deletes the profile of an earlier turn", (t) => {
+test("a set-up does not read the policy of the turn before: a follow-up runs after any earlier turn", (t) => {
   const { project, runDir, policy, turn } = setup(t);
+  const policyFile = path.join(runDir, "control", "policy.json");
   turn();
-  assert.ok(fs.existsSync(path.join(runDir, "control", "profile.sb")), "a read-only turn writes it");
-  const full = policyFor({ mode: "danger-full-access", project, readRoots: [project], writeRoots: [project], hidden: policy.hidden }, runDir);
-  assert.deepEqual(prepareTurn(runDir, full, { node: "/opt/node/bin/node", pluginRoot: PLUGIN_ROOT, userTmp: USER_TMP }), []);
-  assert.deepEqual(fs.readdirSync(path.join(runDir, "control")), ["policy.json"], "no profile.sb");
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDir, "control", "policy.json"), "utf8")), full);
-  assert.match(fs.readFileSync(path.join(runDir, ".agents", "hooks.json"), "utf8"), /tool-gate\.mjs/, "the gate still runs");
-  assert.deepEqual(prepareTurn(runDir, full, { pluginRoot: PLUGIN_ROOT, userTmp: USER_TMP }), [], "also with no profile to delete");
-  assert.ok(!fs.existsSync(path.join(runDir, "control", "profile.sb")));
+  const write = { ...policy, mode: "workspace-write", writeRoots: [project] };
+  for (const text of ["", "{ not json", '{"mode":"danger-full-access"}', "null"]) {
+    fs.writeFileSync(policyFile, text);
+    prepareTurn(runDir, write, { pluginRoot: PLUGIN_ROOT, userTmp: USER_TMP });
+    assert.deepEqual(JSON.parse(fs.readFileSync(policyFile, "utf8")), write, JSON.stringify(text));
+  }
 });
 
 test("thread lookup: a saved thread gives its run folder; a malformed or unknown ID is a thread error", (t) => {
   const { stateRoot, runDir, turn } = setup(t);
   turn();
-  saveThread(stateRoot, "3e5c388c-142f-418f-a224-643c13efbddc", runDir);
-  assert.equal(fs.readFileSync(path.join(stateRoot, "threads", "3e5c388c-142f-418f-a224-643c13efbddc"), "utf8"), `${path.basename(runDir)}\n`);
-  assert.equal(findRunDir(stateRoot, "3e5c388c-142f-418f-a224-643c13efbddc"), runDir);
+  saveThread(stateRoot, THREAD, runDir);
+  assert.equal(fs.readFileSync(path.join(stateRoot, "threads", THREAD), "utf8"), `${path.basename(runDir)}\n`);
+  assert.equal(findRunDir(stateRoot, THREAD), runDir);
   for (const id of ["unknown", "../runs", "a/b", "a b", "", ".", "..", "a\nb", "é"]) assert.throws(() => findRunDir(stateRoot, id), isThread, JSON.stringify(id));
 
   // A thread file that points at no run folder, or out of runs/.
@@ -168,6 +176,71 @@ test("pruning deletes the run folders whose policy is older than 30 days, with t
   assert.equal(findRunDir(stateRoot, "t-fresh"), fresh);
   assert.ok(fs.existsSync(starting));
   pruneRuns(stateRoot, now);
+});
+
+test("pruning skips a run folder whose lock another call holds, and checks the age again once it holds the lock", (t) => {
+  const { stateRoot } = setup(t);
+  const now = Date.now();
+  const run = (id) => {
+    const dir = path.join(stateRoot, "runs", id);
+    fs.mkdirSync(path.join(dir, "control"), { recursive: true });
+    const file = path.join(dir, "control", "policy.json");
+    fs.writeFileSync(file, "{}");
+    fs.utimesSync(file, new Date(now - 31 * DAY), new Date(now - 31 * DAY));
+    return dir;
+  };
+  const busy = run("busy");
+  const fd = lockRun(busy, "t-busy");
+  try {
+    pruneRuns(stateRoot, now);
+    assert.ok(fs.existsSync(busy), "a turn runs there");
+  } finally {
+    fs.closeSync(fd);
+  }
+  pruneRuns(stateRoot, now);
+  assert.ok(!fs.existsSync(busy), "deleted once the lock is free");
+
+  // A turn wrote a new policy between the first look at the age and the lock: the folder stays.
+  const renewed = run("renewed");
+  const statSync = fs.statSync;
+  let looks = 0;
+  t.mock.method(fs, "statSync", (p, ...rest) => {
+    const stat = statSync(p, ...rest);
+    if (p === path.join(renewed, "control", "policy.json") && ++looks > 1) return { ...stat, mtimeMs: now };
+    return stat;
+  });
+  pruneRuns(stateRoot, now);
+  assert.equal(looks, 2, "the age is checked before and after the lock");
+  assert.ok(fs.existsSync(renewed));
+});
+
+test("pruning moves a run folder aside before it removes it: a call that opens its lock during the removal gets the `thread` error", (t) => {
+  const { stateRoot } = setup(t);
+  const now = Date.now();
+  const dir = path.join(stateRoot, "runs", "old");
+  fs.mkdirSync(path.join(dir, "control"), { recursive: true });
+  const policy = path.join(dir, "control", "policy.json");
+  fs.writeFileSync(policy, "{}");
+  fs.utimesSync(policy, new Date(now - 31 * DAY), new Date(now - 31 * DAY));
+  const rmSync = fs.rmSync;
+  let during = null;
+  t.mock.method(fs, "rmSync", (p, options) => {
+    if (options?.recursive) {
+      // Halfway through: the lock file is gone, and the folder is not yet.
+      fs.unlinkSync(path.join(p, "lock"));
+      try {
+        fs.closeSync(lockRun(dir, "t-old"));
+        during = "locked";
+      } catch (err) {
+        during = err.reason;
+      }
+    }
+    return rmSync(p, options);
+  });
+  pruneRuns(stateRoot, now);
+  t.mock.restoreAll();
+  assert.equal(during, "thread", "no new lock in a folder that pruning removes");
+  assert.deepEqual(fs.readdirSync(path.join(stateRoot, "runs")), []);
 });
 
 test("attachment copies: numbered names in files/, .m4a copied as .mp4, any other file as it is", (t) => {
@@ -215,7 +288,30 @@ test("attachment copies refuse AAC and FLAC, a missing file, a folder, a symlink
   assert.equal(turn({ files: ["big.log"] }).length, 1, "the cap is for media only");
 });
 
-// ---- Findings of the code review (J9) ----
+test("a relative -i path is joined to the current folder as text: a link before a `..` is a link in the path", (t) => {
+  const { inputs, turn } = setup(t);
+  const [sub] = makeDirs(inputs, "sub");
+  fs.writeFileSync(path.join(inputs, "a.txt"), "a");
+  fs.symlinkSync(sub, path.join(inputs, "sub-link"));
+  assert.throws(() => turn({ files: ["sub-link/../a.txt"] }), isUsage(/goes through a symlink/));
+  assert.equal(turn({ files: ["sub/../a.txt"] }).length, 1);
+});
+
+test("a copy holds at most the size that the file had at the check", (t) => {
+  const { inputs, policy, turn } = setup(t);
+  fs.writeFileSync(path.join(inputs, "grows.txt"), "0123456789");
+  // The file grows after the check: here its size at the check is 4 bytes.
+  const fstatSync = fs.fstatSync;
+  t.mock.method(fs, "fstatSync", (fd, ...rest) => {
+    const stat = fstatSync(fd, ...rest);
+    return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { size: Math.min(stat.size, 4) });
+  });
+  turn({ files: ["grows.txt"] });
+  t.mock.restoreAll();
+  assert.equal(fs.readFileSync(path.join(policy.files, "1-grows.txt"), "utf8"), "0123");
+});
+
+// ---- Findings of the code review ----
 
 test("an -i path through a file, or through a folder that cannot be entered, is a usage error", { skip: process.getuid() === 0 }, (t) => {
   const { inputs, turn } = setup(t);
@@ -231,13 +327,137 @@ test("an -i path through a file, or through a folder that cannot be entered, is 
   }
 });
 
+test("the run folder lock: one holder at a time, a `thread` error at once for the next, and free again when the holder closes it or is killed", (t) => {
+  const { stateRoot, runDir, turn } = setup(t);
+  const isBusy = (err) => err.reason === "thread" && err.exitCode === 2 && err.message.includes(THREAD) && /still runs/.test(err.message);
+  const fd = lockRun(runDir, null);
+  assert.ok(fs.statSync(path.join(runDir, "lock")).isFile(), "the lock makes the run folder of a new thread");
+  assert.throws(() => lockRun(runDir, THREAD), isBusy, "a second call in this process");
+  const other = newRunDir(stateRoot);
+  fs.closeSync(lockRun(other, null));
+  turn();
+  assert.throws(() => lockRun(runDir, THREAD), isBusy, "prepareTurn does not drop it");
+  fs.closeSync(fd);
+  fs.closeSync(lockRun(runDir, THREAD));
+
+  // Another process holds it, and then dies by SIGKILL with a child of its own still alive: no lock is left.
+  const module = path.join(PLUGIN_ROOT, "scripts", "lib", "run-folder.mjs");
+  const script = `import(${JSON.stringify(module)}).then((m) => { m.lockRun(${JSON.stringify(runDir)}, "x"); const k = require("node:child_process").spawn("/bin/sleep", ["20"], { stdio: "ignore" }); console.log(k.pid); setInterval(() => {}, 1000); });`;
+  return new Promise((resolve, reject) => {
+    const holder = spawn(process.execPath, ["-e", script], { stdio: ["ignore", "pipe", "inherit"] });
+    let sleepPid = null;
+    t.after(() => {
+      holder.kill("SIGKILL");
+      if (sleepPid) spawnSync("/bin/kill", ["-9", sleepPid]);
+    });
+    holder.stdout.once("data", (d) => {
+      try {
+        sleepPid = String(d).trim();
+        assert.throws(() => lockRun(runDir, THREAD), isBusy, "held by another process");
+        holder.kill("SIGKILL");
+      } catch (err) {
+        reject(err);
+      }
+    });
+    holder.on("exit", () => {
+      try {
+        assert.equal(spawnSync("/bin/kill", ["-0", sleepPid]).status, 0, "the child of the dead holder is still alive");
+        fs.closeSync(lockRun(runDir, THREAD));
+        resolve();
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+});
+
+test("the lock of a follow-up makes no run folder: when pruning removed it, a `thread` error", (t) => {
+  const { runDir } = setup(t);
+  assert.throws(() => lockRun(runDir, THREAD), (err) => isThread(err) && /its run folder was removed/.test(err.message));
+  assert.ok(!fs.existsSync(runDir));
+});
+
+test("a thread file is made only once: a second thread of the same ID, also in another letter case, is `internal`, and the first keeps its run folder", (t) => {
+  const { stateRoot, runDir } = setup(t);
+  saveThread(stateRoot, THREAD, runDir);
+  const other = newRunDir(stateRoot);
+  const ids = [THREAD, ...(fs.existsSync(path.join(stateRoot, "threads", THREAD.toUpperCase())) ? [THREAD.toUpperCase()] : [])];
+  for (const id of ids) assert.throws(() => saveThread(stateRoot, id, other), (err) => err.reason === "internal" && /a thread file of that name is there already/.test(err.message), id);
+  assert.equal(fs.readFileSync(path.join(stateRoot, "threads", THREAD), "utf8"), `${path.basename(runDir)}\n`);
+});
+
+test("replaceFile replaces a file or a symlink, never follows a link, and fails when a file or link appears between the removal and the write", (t) => {
+  const base = tempDir(t);
+  const [victim] = makeDirs(base, "victim");
+  const target = path.join(victim, "secret.txt");
+  fs.writeFileSync(target, "keep");
+  const out = path.join(base, "out.md");
+  fs.writeFileSync(out, "old");
+  replaceFile(out, "new");
+  assert.equal(fs.readFileSync(out, "utf8"), "new");
+  fs.rmSync(out);
+  fs.symlinkSync(target, out);
+  replaceFile(out, "through no link");
+  assert.ok(fs.lstatSync(out).isFile() && fs.readFileSync(target, "utf8") === "keep", "the link is replaced, its target is kept");
+  // A job plants a link in the moment between the removal and the write.
+  const rmSync = fs.rmSync;
+  t.mock.method(fs, "rmSync", (p, ...rest) => {
+    rmSync(p, ...rest);
+    if (p === out) fs.symlinkSync(target, out);
+  });
+  assert.throws(() => replaceFile(out, "the answer"), (err) => err.code === "EEXIST");
+  t.mock.restoreAll();
+  assert.equal(fs.readFileSync(target, "utf8"), "keep", "nothing was written through the planted link");
+});
+
+test("a copy reads the file that was checked: a name that points at another file after the check changes nothing", (t) => {
+  const { base, inputs } = setup(t);
+  const file = path.join(inputs, "a.txt");
+  fs.writeFileSync(file, "the checked file");
+  fs.writeFileSync(path.join(base, "other.txt"), "another file");
+  const fstatSync = fs.fstatSync;
+  t.mock.method(fs, "fstatSync", (fd, ...rest) => {
+    const stat = fstatSync(fd, ...rest);
+    if (fs.existsSync(file) && !fs.lstatSync(file).isSymbolicLink()) {
+      fs.renameSync(file, `${file}.moved`);
+      fs.symlinkSync(path.join(base, "other.txt"), file);
+    }
+    return stat;
+  });
+  copyRegularFile(file, path.join(base, "copy.txt"));
+  t.mock.restoreAll();
+  assert.equal(fs.readFileSync(path.join(base, "copy.txt"), "utf8"), "the checked file");
+});
+
+test("a `..` in an -i path goes up from where a root-owned link led, as the file system does, so a user's link after it is still found", (t) => {
+  const { base, turn } = setup(t);
+  const [, inner, secret] = makeDirs(base, "a", "b/c", "secret");
+  fs.writeFileSync(path.join(secret, "f.txt"), "a secret");
+  fs.symlinkSync(inner, path.join(base, "a", "r")); // stands in for a link that root owns
+  fs.symlinkSync(secret, path.join(base, "b", "L")); // a user's link
+  const lstatSync = fs.lstatSync;
+  t.mock.method(fs, "lstatSync", (p, ...rest) => {
+    const stat = lstatSync(p, ...rest);
+    return p === path.join(base, "a", "r") ? Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { uid: 0 }) : stat;
+  });
+  assert.throws(() => turn({ files: [`${base}/a/r/../L/f.txt`] }), isUsage(new RegExp(`goes through a symlink: ${path.join(base, "b", "L")}`)));
+});
+
+test("a link that root owns may be a folder of an -i path, as /var is on macOS", (t) => {
+  const { inputs, policy, turn } = setup(t);
+  if (!inputs.startsWith("/private/var/") || fs.lstatSync("/var").uid !== 0 || !fs.lstatSync("/var").isSymbolicLink()) return t.skip("no root-owned /var link here");
+  fs.writeFileSync(path.join(inputs, "a.txt"), "via /var");
+  assert.deepEqual(turn({ files: [inputs.replace(/^\/private/, "") + "/a.txt"] }), [path.join(policy.files, "1-a.txt")]);
+  return undefined;
+});
+
 test("a thread ID in another letter case is not that thread", (t) => {
   const { stateRoot, runDir, turn } = setup(t);
   turn();
-  saveThread(stateRoot, "3e5c388c-abcd-418f-a224-643c13efbddc", runDir);
-  assert.equal(findRunDir(stateRoot, "3e5c388c-abcd-418f-a224-643c13efbddc"), runDir);
-  assert.throws(() => findRunDir(stateRoot, "3E5C388C-ABCD-418F-A224-643C13EFBDDC"), isThread);
-  assert.throws(() => findRunDir(stateRoot, "3e5c388c-ABCD-418f-a224-643c13efbddc"), isThread);
+  saveThread(stateRoot, "5e5e5e5e-abcd-4000-8000-000000000002", runDir);
+  assert.equal(findRunDir(stateRoot, "5e5e5e5e-abcd-4000-8000-000000000002"), runDir);
+  assert.throws(() => findRunDir(stateRoot, "5E5E5E5E-ABCD-4000-8000-000000000002"), isThread);
+  assert.throws(() => findRunDir(stateRoot, "5e5e5e5e-ABCD-4000-8000-000000000002"), isThread);
 });
 
 test("pruning also deletes a thread file whose run folder is gone, and leaves one that it cannot read as a run ID", (t) => {

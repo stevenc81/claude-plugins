@@ -20,7 +20,7 @@ If the user's answer would change the work and you cannot find it yourself, ask 
    - Keep each cell to one or two short sentences, except Shared context. Write the whole shared context block in its cell on one line.
    - Next model follows "Results and retries" rule 4. Write "none" in Next model or Waits for when there is none.
    - A plan in your reasoning does not count. Start no teammate until the user approves the plan.
-3. Paste the shared context block from the plan, word for word, into each prompt that needs it. Do not point teammates to a context file: teammates can change files in `<temp>`. For Gemini, a private document, or text from one, never goes in a fact check: web search can carry it out. On the ask route, it goes in `--file` or `--dir` of `/gemini:ask`, never in the prompt (gemini plugin README, "The tool gate"). An `antigravity` job cannot open web pages, so its prompt may hold it.
+3. Paste the shared context block from the plan, word for word, into each prompt that needs it. Do not point teammates to a context file: teammates can change files in `<temp>`. For Gemini, a private document, or text from one, never goes in a fact check: web search can carry it out. On the ask route, it goes in `--file` or `--dir` of `/gemini:ask`, never in the prompt (gemini plugin README, "The tool gate"). On the exec route, it may go in the prompt of a job without `--search` and without the network key: risk 13 of the antigravity plugin's `docs/design.md` lists the ways that such a job can still send data out.
 4. Before you start a teammate, create the watchdog in "Watchdog" if none runs. Then start the teammates, with the brief in "Teammate prompts". Start every job that waits for nothing in one message. Start each other job when the jobs it waits for are done. Give jobs that run at the same time different paths to write.
 
 ## Standing rules
@@ -36,7 +36,7 @@ If the user's answer would change the work and you cannot find it yourself, ask 
 3. For an independent check or a critic, use the first model in the check's own row (such as "Code review") whose vendor differs from the vendor that did the work.
 4. Split the work by strength, not evenly.
 5. If no row fits, use the nearest row.
-6. A row that says "no clear winner", or "No source" without naming another row, names the model whose tools fit the usual job. If the job needs other tools, pick by tools. Claude teammates have the Claude Code tools, but a specialist has no MCP tools. Codex reads any file and runs code. Gemini searches the web and reads the files and folders you pass to it, but it cannot open web pages (gemini plugin README, "`/gemini:ask`"). On the ask route, Gemini runs no code or commands. On the exec route, Gemini runs code and commands in a sandbox, and reads only its roots (antigravity plugin README, "What a run can do").
+6. A row that says "no clear winner", or "No source" without naming another row, names the model whose tools fit the usual job. If the job needs other tools, pick by tools. Claude teammates have the Claude Code tools, but a specialist has no MCP tools. Codex reads any file and runs code. Gemini searches the web and reads the files and folders you pass to it, but its own tools cannot open web pages (gemini plugin README, "`/gemini:ask`"). On the ask route, Gemini runs no code or commands. On the exec route, Gemini runs code and commands in a sandbox, and with the network key a command can open web pages (antigravity plugin `docs/design.md`, section 5, "What a command can do").
 7. If a job fails, follow "Results and retries".
 
 The table uses only the sources in `evidence.md`, "Sources used". A primary source decides a row. Secondary sources decide a row only when it has no primary source. They also rank a model that the row's deciding board does not list. Confidence:
@@ -125,19 +125,20 @@ A new teammate does not see this conversation. Start every teammate prompt with 
   - If a model name fails, check `~/.codex/models_cache.json`.
 - Do not use the `codex:codex-rescue` agent or the `/codex:*` commands for teammates. The agent cannot set max or ultra, may rewrite the prompt, and resumes only "the last" task. Only the user can run `/codex:review` and `/codex:adversarial-review`.
 - Gemini: always pass the model, with the effort from the plan. The IDs are `gemini-4-argon-<effort>`, with low, medium or high, and `gemini-4-neon-<effort>` and `gemini-4-hydrogen-<effort>`, each with low, medium, high or xhigh.
-  - The Gemini route: at the start, run `uname -s; command -v antigravity` once. If it prints `Darwin` and a path, the route is exec, through the antigravity plugin. Else it is ask, through the gemini plugin. The route applies to every Gemini job. The antigravity plugin runs only on macOS.
-  - Fact check on the exec route: one job with `--search`, as "Other jobs on the exec route" says: `antigravity --search exec ... -s read-only -m gemini-4-argon ...`. The prompt holds the claims and asks for a verdict, a reason and the source URLs for each claim. For text from a private document, follow step 3 of "Start procedure".
+  - The Gemini route: at the start, run `uname -s; command -v antigravity` once. If it prints `Darwin` and a path, the route is exec, through the antigravity plugin. Else it is ask, through the gemini plugin. The route applies to every Gemini job.
+  - Fact check on the exec route: one job with `--search`, as "Other jobs on the exec route" says: `antigravity --search exec ... -s read-only --untrusted -m gemini-4-argon ...`. The prompt holds the claims and asks for a verdict, a reason and the source URLs for each claim. For text from a private document, follow step 3 of "Start procedure".
   - Fact check on the ask route: `/gemini:review --model gemini-4-argon-<effort> [focus]`. Give the text to check in the same message.
-  - Images on the exec route: one job with `-s read-only` that asks for the image and its full path. The image is saved under `~/.gemini/antigravity-cli/brain/<thread_id>/`. The conductor copies it into `<temp>/<job>/` (antigravity plugin README, "Images"). If the answer names no file that exists, the job failed.
+  - Images on the exec route: one job with `-s read-only` that asks for the image. For untrusted input, add `--untrusted`, as "Other jobs on the exec route" says. If the JSONL has no `image.saved` line, the job failed (antigravity plugin `docs/design.md`, section 6, "Images").
   - Images on the ask route: `/gemini:ask --image-out` (gemini plugin README).
   - Run the `/gemini:*` commands with the Skill tool (`gemini:ask`, `gemini:review`). Item 6 in "Teammate prompts" says which ones a teammate runs.
   - Other jobs on the exec route: run "Codex, one job" with `antigravity` in place of `codex`. Pass the model as `-m gemini-4-<family>` and the effort as `-c model_reasoning_effort=<effort>`. The other Codex rules apply too, with these differences:
-    - The job reads only its roots: the `-C` folder, each `--add-dir` and each `--read-root '<folder>'`. Pass each input folder with `--read-root` and each input file with `-i`. Tools installed under `~` also need a `--read-root`.
-    - For untrusted input or `--search`, use `-s read-only` with no profile and no `sandbox_mode` check. "Untrusted input on Codex" does not apply.
-    - In a follow-up, `<access>` also repeats each `--read-root`.
-    - A background process ends with the command that started it. A job that needs a server starts it and uses it in one command.
-    - A prompt over 190,000 bytes exits 2. Put large inputs in files.
-    - The antigravity plugin's README holds the other rules and the exit codes.
+    - Pass each input folder with `--read-root '<folder>'`, and each input file with `-i '<file>'`. Without `--untrusted`, Gemini's commands can also read the rest of the disk, as Codex can, except `~/.gemini` and the plugin's state (antigravity plugin `docs/design.md`, section 5, "What a command can do").
+    - Use `-s workspace-write` only for a job that must change files: code that saves temp output also runs in `-s read-only` (antigravity plugin `docs/design.md`, section 5, "What a command can do").
+    - For untrusted input or `--search`, use `-s read-only --untrusted` with no profile and no `sandbox_mode` check: "Untrusted input on Codex" does not apply. `--untrusted` limits reads under `~` and the temp folders to the job's folders and files (antigravity plugin `docs/design.md`, section 5, "Modes"). Give the job only the folders and files that its brief names: `-C` is one of them, or `'<temp>/<job>'` for a web-only job.
+    - In a follow-up, `<access>` also repeats each `--read-root` and `--untrusted`.
+    - A job that needs a server starts it and uses it in one command (antigravity plugin `docs/design.md`, section 5, "The wrapper").
+    - Keep the prompt under 180,000 bytes, and put large inputs in files: the CLI adds its run rules and has a cap (antigravity plugin `docs/design.md`, section 3, "Flags").
+    - The antigravity plugin's `docs/design.md` holds the other rules, and section 3 holds the exit codes.
   - Other jobs on the ask route: write the prompt to `<temp>/<job>/prompt.md`. Then run `/gemini:ask --background --model <id> --prompt-file <temp>/<job>/prompt.md`. The gemini plugin's README holds the other rules: files and folders (`--file`, `--dir`), follow-ups (`--resume`), media formats and sizes, JSON answers (`--schema`), the prompt cap and the review cap.
 
 ### Codex, a follow-up
@@ -171,8 +172,8 @@ These steps stop a Codex or `antigravity` job.
 ## Results and retries
 
 1. Check each result. A job is done only when its output exists, is not empty, and meets the "done" of its brief. Codex and `antigravity`: the call exits 0, and the `-o` file of the attempt is not empty. With `--output-schema`, the file must also parse as JSON and fit the schema: neither CLI guarantees it. `/gemini:*`: exit 0 and a non-empty answer (the text, the JSON with `--schema`, the `[image]` lines with `--image-out`, or the findings of a review). It is not done if the header of a review says `degraded` or `truncated`, or if an ask has a `[note]` line that says the answer was cut off or compacted, unless the job accepts a partial answer. Claude: if a result ends with `[result truncated`, ask the teammate to send the full report as item 4 in "Teammate prompts" says. A job that ended and is not done has failed.
-2. If a vendor stops a job on a usage limit, move the job to its next model at once. A `/gemini:*` command or an `antigravity` call that fails with "agy has no quota left" has stopped on a usage limit. An `antigravity` call then exits 3.
-3. If a job fails for another reason, such as a crash, a timeout, bad output or a failed check, retry it once. If the retry also fails, move the job to its next model. Do not retry on the next model.
+2. If a vendor stops a job on a usage limit, move the job to its next model at once. A `/gemini:*` command that fails with "agy has no quota left", or an `antigravity` call that exits 3, has stopped on a usage limit.
+3. If a job fails for another reason, such as a crash, a timeout, bad output or a failed check, and it is not a safety stop (see "Safety stops"), retry it once. If the retry also fails, move the job to its next model. Do not retry on the next model.
 4. A job's next model is the one in its plan row. Pick it from the job's row in "Pick the model": the model that the job does not use, unless its vendor did the work that the job checks ("Pick the model" rule 3). If a job must move to its next model and has none, or the next model also fails, it is a safety stop (see "Safety stops"), unless a calling skill names a recovery. Before a retry or a move, if the job changes files or other systems, check what the failed attempt changed, and say it in the new brief.
 
 ## Safety stops
@@ -182,7 +183,7 @@ These are the only cases where a job stops with no recovery. In every other case
 1. A job or a command of the conductor fails, and no rule names a recovery for it. Example: "Results and retries" rule 4.
 2. A process of a job is still alive after `kill -9`, in "Stop a job".
 3. A Codex config file sets `sandbox_mode` before a job that needs the profile, in "Untrusted input on Codex".
-4. An `antigravity` call exits 2 with the reason `hooks`: an `agy` hook, plugin or sidecar would run outside the sandbox (antigravity plugin README, "When a run is refused").
+4. An `antigravity` call exits 2 with the reason `hooks` (antigravity plugin `docs/design.md`, section 5, rule 4).
 
 In a safety stop, stop the failed job, and do not retry it. Jobs that do not need its result go on, unless a calling skill ends all the work. Tell the user which job stopped, and why.
 
@@ -192,7 +193,7 @@ Use this to check a thesis or an argument. To check only claims of fact, use the
 
 Run three checks in order, then write the conclusion. Each check gets the thesis and all earlier results. Each check uses a different vendor on purpose: here, independence matters more than the table. If a check must move to a vendor that another check uses, it is a safety stop.
 
-1. **Facts:** Gemini 4 Argon at high checks every claim with a fact check ("How to call each vendor"). A fact check reads only up to its cap: the review cap on the ask route (gemini plugin README), and 190,000 bytes on the exec route. If the claims are longer, split them into parts under the cap, and run one fact check for each part.
+1. **Facts:** Gemini 4 Argon at high checks every claim with a fact check ("How to call each vendor"). A fact check reads only up to its cap: the review cap on the ask route (gemini plugin README), and on the exec route the prompt limit in "Other jobs on the exec route". If the claims are longer, split them into parts under the cap, and run one fact check for each part.
 2. **Reasoning:** Codex gpt-6.1-sol at high names up to 5 unstated assumptions, from least to most supported, and any motivated reasoning. If it finds none, it says so. No verdict.
 3. **Defense:** a fresh Claude Opus 5.5 teammate at high writes the strongest defense against that critique. It concedes facts proven wrong and defends the rest.
 4. **Conclusion:** the conductor weighs all three results and states what holds, at what confidence.

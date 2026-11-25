@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isInside } from "../scripts/lib/policy.mjs";
 
 export const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -23,17 +22,12 @@ export function makeDirs(base, ...names) {
   });
 }
 
-/** The options that parseArgs gives for `exec` with no flags, plus `fields`. */
-export function execOptions(fields = {}) {
-  return { project: null, mode: "read-only", addDirs: [], readRoots: [], ...fields };
-}
+/** A check for assert.throws: a usage error (exit 2) whose message matches `pattern`. */
+export const isUsage = (pattern) => (err) => err.reason === "usage" && err.exitCode === 2 && pattern.test(err.message);
 
-/**
- * The absolute paths in `text` that lie under `folder`, with trailing punctuation cut. `file://` is cut first, so a
- * Markdown link to a file counts. The live test A31 uses it on the answer.
- */
-export function pathsInside(text, folder) {
-  return [...String(text).replaceAll("file://", "").matchAll(/\/[^\s`'"()<>[\]]+/g)]
-    .map((m) => m[0].replace(/[.,;:]+$/, ""))
-    .filter((p) => isInside(p, folder) && p !== folder);
-}
+/** A made-up conversation ID in the form agy uses, never one of a real conversation. */
+export const THREAD = "5e5e5e5e-0000-4000-8000-000000000001";
+
+/** The names in `dir`, sorted, each with its text, or "(not a file)". */
+export const listing = (dir) =>
+  Object.fromEntries(fs.readdirSync(dir).sort().map((name) => [name, fs.lstatSync(path.join(dir, name)).isFile() ? fs.readFileSync(path.join(dir, name), "utf8") : "(not a file)"]));

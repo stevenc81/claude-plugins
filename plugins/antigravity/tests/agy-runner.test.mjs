@@ -8,8 +8,8 @@ import { TIME_LIMIT_MS, runTurn } from "../scripts/lib/agy-runner.mjs";
 import { ExecError } from "../scripts/lib/errors.mjs";
 import { tempDir } from "./helpers.mjs";
 
-// A fake agy child. It emits "exit" and then "close", as Node does once
-// stdout and stderr are drained. `stdinError` makes every stdin write fail.
+// A fake agy child. It emits "exit" and then "close" once stdout and stderr
+// have ended, as Node does. `stdinError` makes every stdin write fail.
 function makeFakeProc({ stdoutChunks = [], stderrChunks = [], exitCode = 0, exitDelayMs = 5, stdinError = null } = {}) {
   const proc = new EventEmitter();
   const stdinWrites = [];
@@ -32,10 +32,17 @@ function makeFakeProc({ stdoutChunks = [], stderrChunks = [], exitCode = 0, exit
     proc.signals.push(sig);
     return true;
   };
-  setTimeout(() => {
-    proc.emit("exit", exitCode, null);
-    proc.emit("close", exitCode, null);
-  }, exitDelayMs);
+  let open = 2;
+  const ended = () => {
+    open -= 1;
+    if (open > 0) return;
+    setTimeout(() => {
+      proc.emit("exit", exitCode, null);
+      proc.emit("close", exitCode, null);
+    }, exitDelayMs);
+  };
+  proc.stdout.on("end", ended);
+  proc.stderr.on("end", ended);
   return { proc, getStdin: () => stdinWrites.join(""), stdinEnded: () => stdinEnded };
 }
 
@@ -111,7 +118,7 @@ test("the agy command line: the model, each root, the stream flags, the settings
   assert.deepEqual(captured.opts.stdio, ["pipe", "pipe", "pipe"]);
   assert.ok(!captured.opts.detached, "agy stays in the caller's process group");
   assert.equal(TIME_LIMIT_MS, 7_200_000);
-  assert.deepEqual(result, { answer: "hello back\n", conversationId: "c-1" });
+  assert.deepEqual(result, { answer: "hello back\n" });
 });
 
 test("--conversation and --json-schema go in their places, and a short limit is rounded up to a second", async () => {
@@ -142,21 +149,6 @@ test("--conversation and --json-schema go in their places, and a short limit is 
     "--json-schema=/t/schema.json",
     "--print-timeout=2s"
   ]);
-});
-
-test("--dangerously-skip-permissions comes after --settings, and only when asked for, as for danger-full-access", async () => {
-  const argsOf = async (options) => {
-    const { proc } = makeFakeProc({ stdoutChunks: [agyStream({ structured_output: { ok: true } })] });
-    let args;
-    await run(proc, { jsonSchema: "/t/s.json", spawnFn: (_cmd, a) => ((args = a), proc), ...options });
-    return args;
-  };
-  const full = await argsOf({ settings: { agentMode: "" }, dangerouslySkipPermissions: true });
-  assert.deepEqual(full.slice(-4), ['--settings={"agentMode":""}', "--dangerously-skip-permissions", "--json-schema=/t/s.json", "--print-timeout=7200s"]);
-  assert.equal(full.filter((a) => a === "--dangerously-skip-permissions").length, 1);
-  for (const options of [{}, { dangerouslySkipPermissions: false }]) {
-    assert.ok(!(await argsOf(options)).some((a) => a.startsWith("--dangerously")), JSON.stringify(options));
-  }
 });
 
 test("the prompt goes to stdin as one stream-json user message, and stdin is then closed", async () => {
@@ -215,15 +207,15 @@ test("the answer is the last result event, and a result that arrives after exit 
     proc.emit("exit", 0, null);
     setTimeout(() => {
       proc.stdout.push(`${resultEvent({ response: "late but whole" })}\n`);
+      proc.stdout.once("end", () => proc.emit("close", 0, null));
       proc.stdout.push(null);
-      setTimeout(() => proc.emit("close", 0, null), 2);
     }, 5);
   }, 1);
   assert.equal((await run(proc)).answer, "late but whole");
 });
 
-test("a line that is not a JSON object is not passed on: it is kept with agy's stderr", async () => {
-  const noise = ["plain text from agy", "42", '"a string"', "[1,2]", "null", "{broken"];
+test("a line that is not a JSON object with an `event` key and no `type` key is not passed on: it is kept with agy's stderr", async () => {
+  const noise = ["plain text from agy", "42", '"a string"', "[1,2]", "null", "{broken", '{"no_event":1}', '{"type":"thread.started","thread_id":"fake"}', '{"event":"result","type":"x","result":{"response":"not read"}}'];
   const stdout = `${noise[0]}\n${initEvent()}\n${noise.slice(1).join("\n")}\n${resultEvent({ response: "" })}\n`;
   const { proc } = makeFakeProc({ stdoutChunks: [stdout], stderrChunks: ["warning one\nwarning two\n"] });
   const events = [];
@@ -243,12 +235,12 @@ test("events that come before any conversation ID are held, and passed on after 
   assert.deepEqual(calls, ["thread c-1", ...early, stepEvent({ step_index: 1 }), resultEvent({ response: "ok" })]);
 });
 
-test("with no conversation ID at all, the events are still passed on, onThread is not called, and the run fails", async () => {
+test("with no conversation ID at all, no event is passed on, onThread is not called, and the run fails with `agy_error`", async () => {
   const lines = ['{"event":"status","text":"starting"}', '{"event":"result","result":{"status":"SUCCESS","response":"x"}}'];
   const { proc } = makeFakeProc({ stdoutChunks: [`${lines.join("\n")}\n`] });
   const calls = [];
-  await assert.rejects(run(proc, { onThread: () => calls.push("thread"), onEvent: (line) => calls.push(line) }), failsWith("agy_error", /without a valid result/));
-  assert.deepEqual(calls, lines);
+  await assert.rejects(run(proc, { onThread: () => calls.push("thread"), onEvent: (line) => calls.push(line) }), failsWith("agy_error", /gave no conversation ID/));
+  assert.deepEqual(calls, []);
 });
 
 test("a callback that throws stops agy, and the run fails with that error", async () => {
@@ -282,7 +274,7 @@ test("follow-up: when agy answers in the conversation that was asked for, the tu
   const calls = [];
   const result = await run(proc, { conversationId: "c-1", onThread: (id) => calls.push(id), onEvent: () => calls.push("event") });
   assert.deepEqual(calls, ["c-1", "event", "event"]);
-  assert.deepEqual(result, { answer: "second answer", conversationId: "c-1" });
+  assert.deepEqual(result, { answer: "second answer" });
 });
 
 test("follow-up: when agy starts another conversation, the runner stops it and fails with `thread`, and no callback is called", async (t) => {
@@ -318,10 +310,13 @@ test("with a schema, the answer is the structured_output as JSON text, never the
   assert.equal((await run(proc, { jsonSchema: "/s.json" })).answer, '{"verdict":"ok","n":2}');
 });
 
-test("with a schema, a structured_output of null, false, 0 or an empty string is an answer", async () => {
+test("with a schema, a structured_output of null, false, 0 or an empty string is an answer, also with no response", async () => {
   for (const value of [null, false, 0, ""]) {
     const { proc } = makeFakeProc({ stdoutChunks: [agyStream({ structured_output: value })] });
     assert.equal((await run(proc, { jsonSchema: "/s.json" })).answer, JSON.stringify(value));
+    const line = JSON.stringify({ event: "result", result: { conversation_id: "c-1", status: "SUCCESS", structured_output: value } });
+    const { proc: proc2 } = makeFakeProc({ stdoutChunks: [`${initEvent()}\n${line}\n`] });
+    assert.equal((await run(proc2, { jsonSchema: "/s.json" })).answer, JSON.stringify(value), "no response key");
   }
 });
 
@@ -329,7 +324,9 @@ test("an empty answer fails with `empty`: no text, only spaces, or no structured
   for (const [fields, options, pattern] of [
     [{ response: "" }, {}, /agy gave no answer\.$/],
     [{ response: " \n\t" }, {}, /agy gave no answer\.$/],
-    [{ response: "text, but no structured output" }, { jsonSchema: "/s.json" }, /agy gave no structured output\.$/]
+    [{ response: "text, but no structured output" }, { jsonSchema: "/s.json" }, /agy gave no structured output\.$/],
+    [{ response: undefined }, {}, /agy gave no answer\.$/],
+    [{ response: 7 }, {}, /agy gave no answer\.$/]
   ]) {
     const { proc } = makeFakeProc({ stdoutChunks: [agyStream(fields)] });
     await assert.rejects(run(proc, options), failsWith("empty", pattern));
@@ -358,15 +355,21 @@ test("a gate denial does not fail a turn that has an answer", async (t) => {
   assert.equal((await run(proc, { gateLog })).answer, "went on after the deny");
 });
 
-test("exit 0 without a valid last result event is an error", async () => {
-  for (const stdout of ["", `${initEvent()}\n`, `${initEvent()}\n{"event":"result","result":{"status":"SUCCESS"}}\n`, `${initEvent()}\n{"event":"result","result":"text"}\n`]) {
+test("exit 0 without a result event is `agy_error`; a result event with no payload object has no answer; a result needs no conversation ID of its own", async () => {
+  for (const stdout of ["", `${initEvent()}\n`]) {
     const { proc } = makeFakeProc({ stdoutChunks: [stdout] });
-    await assert.rejects(run(proc), failsWith("agy_error", /without a valid result/));
+    await assert.rejects(run(proc), failsWith("agy_error", /without a result event/), JSON.stringify(stdout));
   }
+  for (const stdout of [`${initEvent()}\n{"event":"result","result":"text"}\n`, `${initEvent()}\n{"event":"result"}\n`, `${initEvent()}\n{"event":"result","result":null}\n`]) {
+    const { proc } = makeFakeProc({ stdoutChunks: [stdout] });
+    await assert.rejects(run(proc), failsWith("empty", /agy gave no answer/), JSON.stringify(stdout));
+  }
+  const { proc } = makeFakeProc({ stdoutChunks: [`${initEvent()}\n{"event":"result","result":{"status":"SUCCESS","response":"ok"}}\n`] });
+  assert.equal((await run(proc)).answer, "ok", "the thread ID comes from the first event that has one");
 });
 
 test("a final turn with a status other than SUCCESS fails", async () => {
-  for (const status of ["CANCELED", "INTERRUPTED", "INVALID", "WAITING", "RUNNING"]) {
+  for (const status of ["CANCELED", "INTERRUPTED", "INVALID", "WAITING", "RUNNING", null, 0]) {
     const { proc } = makeFakeProc({ stdoutChunks: [agyStream({ status, response: "partial" })] });
     await assert.rejects(run(proc), failsWith("agy_error", new RegExp(`status ${status}, not SUCCESS`)));
   }
@@ -465,6 +468,29 @@ test("content safety blocks are `agy_error`, from an AGY_ERROR line, an error st
   assert.match((await run(proc)).answer, /not blocked/, "an answer that only mentions the filters is an answer");
 });
 
+test("the order of design, section 7, \"How a turn ends\": the first item that applies decides", async () => {
+  const filter = 'AGY_ERROR: {"code":400,"message":"response blocked by content safety filters"}';
+  const quota = 'AGY_ERROR: {"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}';
+  const cases = [
+    // Item 3 before item 4: an exit that is not 0 with a block and an unknown model, or a block and a quota line.
+    [{ stderrChunks: [`${filter}\n${UNKNOWN_MODEL_STDERR}`], exitCode: 1 }, "usage", 2],
+    [{ stderrChunks: [`${filter}\n${quota}\n`], exitCode: 1 }, "usage_limit", 3],
+    [{ stdoutChunks: [agyStream({ status: "ERROR", error: "quota exceeded", stop_reason: "STOP_REASON_CONTENT_FILTER" })] }, "usage_limit", 3],
+    // Item 4 before item 5: a block on exit 0, with the time-limit notice.
+    [{ stdoutChunks: [agyStream({ response: "partial" })], stderrChunks: [`${filter}\n[agy] print timeout after 2h0m0s\n`] }, "agy_error", 1],
+    // Item 5 before item 6: the time-limit notice, with no result.
+    [{ stdoutChunks: [`${initEvent()}\n`], stderrChunks: ["[agy] print timeout after 2h0m0s\n"] }, "timeout", 1],
+    // Item 6 before item 7 and 8: no conversation ID, with a compaction and no answer.
+    [{ stdoutChunks: [`${JSON.stringify({ event: "step_update", step_update: { step_type: "checkpoint" } })}\n{"event":"result","result":{"status":"SUCCESS","response":""}}\n`] }, "agy_error", 1],
+    // Item 7 before item 8: a compacted turn with no answer.
+    [{ stdoutChunks: [`${initEvent()}\n${stepEvent({ step_type: "checkpoint" })}\n${resultEvent({ response: "" })}\n`] }, "agy_error", 1]
+  ];
+  for (const [options, reason, exitCode] of cases) {
+    const { proc } = makeFakeProc(options);
+    await assert.rejects(run(proc), (err) => failsWith(reason)(err) && err.exitCode === exitCode, JSON.stringify(options).slice(0, 200));
+  }
+});
+
 test("compaction: an error step before it, or an empty answer after it, fails; an answer after it is kept", async () => {
   const checkpoint = stepEvent({ step_type: "checkpoint" });
   const errorStep = stepEvent({ step_type: "error_message", text: "model turn was empty" });
@@ -481,7 +507,7 @@ test("compaction: an error step before it, or an empty answer after it, fails; a
 
 // ---- Time limit and stop ----
 
-test("agy's own time limit is `timeout`: its stderr marker on exit 0 with a partial answer, on exit 3, and a bare exit 3", async () => {
+test("agy's own time limit is `timeout`: its notice on exit 0 with a partial answer or on exit 3, and a bare exit 3 only after agy ran its whole limit", async () => {
   const marker = "[agy] print timeout after 2h0m0s with turn in progress; returning partial output\n";
   const terminated = 'AGY_ERROR: {"code":4,"message":"print timeout: terminated 1 background task(s)","status":"DEADLINE_EXCEEDED"}\n';
   for (const options of [
@@ -489,11 +515,17 @@ test("agy's own time limit is `timeout`: its stderr marker on exit 0 with a part
     { stdoutChunks: [agyStream({ response: "" })], stderrChunks: [marker] },
     { stdoutChunks: [agyStream({ response: "partial" })], stderrChunks: [marker, terminated], exitCode: 3 },
     { stderrChunks: [marker], exitCode: 3 },
-    { exitCode: 3 },
-    { stderrChunks: ["some text that names no cause\n"], exitCode: 3 }
+    { stdoutChunks: [`${initEvent()}\n${marker}`], exitCode: 3 }
   ]) {
     const { proc } = makeFakeProc(options);
     await assert.rejects(run(proc), (err) => failsWith("timeout", /agy hit its time limit \(7200s\)/)(err) && err.exitCode === 1, JSON.stringify(options));
+  }
+  // A bare exit 3 gives no sign of the time limit, unless agy ran that long.
+  for (const options of [{ exitCode: 3 }, { stderrChunks: ["some text that names no cause\n"], exitCode: 3 }]) {
+    let { proc } = makeFakeProc(options);
+    await assert.rejects(run(proc), (err) => failsWith("agy_error", /agy failed \(3\)/)(err) && err.exitCode === 1, JSON.stringify(options));
+    ({ proc } = makeFakeProc({ ...options, exitDelayMs: 20 }));
+    await assert.rejects(run(proc, { timeoutMs: 1 }), (err) => failsWith("timeout", /agy hit its time limit \(1s\)/)(err), `${JSON.stringify(options)} after the limit`);
   }
 });
 
@@ -555,7 +587,7 @@ for (const [signal, exitCode] of [
   });
 }
 
-test("a stop does not wait for the pipes to close, and keeps what agy wrote to stderr", async () => {
+test("a stop does not wait for the pipes to close, and holds none of agy's text: agy reported no failure", async () => {
   const stop = new AbortController();
   const proc = makeLiveProc("SIGTERM", [initEvent()]);
   proc.stderr.push("agy: shutting down\n");
@@ -563,7 +595,68 @@ test("a stop does not wait for the pipes to close, and keeps what agy wrote to s
   await settle();
   stop.abort("SIGTERM");
   // makeLiveProc emits "exit" and never "close".
-  await assert.rejects(pending, (err) => err.reason === "interrupted" && err.stderr === "agy: shutting down");
+  await assert.rejects(pending, (err) => err.reason === "interrupted" && err.stderr === "");
+});
+
+test("an error event during a stop does not end the run before agy is gone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stop = new AbortController();
+  const proc = makeLiveProc("SIGKILL", [initEvent()]);
+  let error;
+  const pending = run(proc, { abort: stop.signal }).catch((err) => (error = err));
+  await settle();
+  stop.abort("SIGINT");
+  proc.emit("error", Object.assign(new Error("kill EPERM"), { code: "EPERM" }));
+  await settle();
+  assert.equal(error, undefined, "still waiting for agy to exit");
+  t.mock.timers.tick(3000);
+  assert.deepEqual(proc.signals, ["SIGTERM", "SIGKILL"]);
+  t.mock.timers.tick(1);
+  await pending;
+  assert.equal(error.reason, "interrupted");
+  assert.equal(error.exitCode, 130);
+});
+
+test("an error event after agy started, with no stop, is not a failed start: agy's exit decides", async () => {
+  const { proc } = makeFakeProc({ stdoutChunks: [agyStream({ response: "fine" })], exitDelayMs: 20 });
+  proc.pid = 4242;
+  setTimeout(() => proc.emit("error", new Error("late")), 1);
+  assert.equal((await run(proc)).answer, "fine");
+});
+
+test("agy's stdout lines that are not events count with its stderr: the unknown model, the quota, the block and the time-limit notice", async () => {
+  const quota = 'AGY_ERROR: {"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}';
+  for (const [lines, exitCode, reason] of [
+    [UNKNOWN_MODEL_STDERR.trimEnd(), 1, "usage"],
+    [quota, 1, "usage_limit"],
+    ['AGY_ERROR: {"code":400,"message":"response blocked by content safety filters"}', 0, "agy_error"],
+    ["[agy] print timeout after 2h0m0s with turn in progress; returning partial output", 0, "timeout"]
+  ]) {
+    const { proc } = makeFakeProc({ stdoutChunks: [`${initEvent()}\n${lines}\n${resultEvent({ response: "partial" })}\n`], exitCode });
+    await assert.rejects(run(proc), failsWith(reason), lines.slice(0, 40));
+  }
+  // A blank line is kept too, between the others.
+  const { proc } = makeFakeProc({ stdoutChunks: [`${initEvent()}\nfirst\n\nsecond\n${resultEvent({ response: "" })}\n`] });
+  await assert.rejects(run(proc), (err) => err.stderr === "first\n\nsecond");
+});
+
+test("the first conversation ID that an event has decides: a non-string or malformed one stops the run with `internal`; an empty one is none", async () => {
+  for (const id of [42, "has space", "../x", true]) {
+    const { proc } = makeFakeProc({ stdoutChunks: [`${JSON.stringify({ event: "init", conversation_id: id })}\n${agyStream({ response: "x" })}`] });
+    const calls = [];
+    await assert.rejects(run(proc, { onThread: (v) => calls.push(v), onEvent: () => calls.push("event") }), failsWith("internal", /breaks the thread ID rule/), JSON.stringify(id));
+    assert.deepEqual(calls, [], JSON.stringify(id));
+  }
+  const { proc } = makeFakeProc({ stdoutChunks: [`${JSON.stringify({ event: "init", conversation_id: "" })}\n${agyStream({ response: "ok" })}`] });
+  const calls = [];
+  assert.equal((await run(proc, { onThread: (v) => calls.push(v) })).answer, "ok");
+  assert.deepEqual(calls, ["c-1"]);
+});
+
+test("a block reported in an earlier result's error still fails a turn whose last result has an answer", async () => {
+  const blocked = JSON.stringify({ event: "result", result: { conversation_id: "c-1", status: "SUCCESS", response: "", error: "response blocked by content safety filters" } });
+  const { proc } = makeFakeProc({ stdoutChunks: [`${initEvent()}\n${blocked}\n${resultEvent({ response: "a later answer" })}\n`] });
+  await assert.rejects(run(proc), failsWith("agy_error", /Content safety filters blocked/));
 });
 
 test("a signal that came before the run starts no agy", async () => {
@@ -591,7 +684,7 @@ test("events that arrive after a stop began are not passed on", async () => {
   assert.deepEqual(events, [initEvent()]);
 });
 
-// ---- Findings of the code review (J9) ----
+// ---- Findings of the code review ----
 
 test("failure reasons with several AGY_ERROR lines: any quota line wins, also after another error and next to the word UNAUTHENTICATED", async () => {
   const transient = 'AGY_ERROR: {"code":503,"message":"backend unavailable, retrying","status":"UNAVAILABLE"}';
@@ -647,7 +740,7 @@ test("agy that exits while another process holds its stdout open does not hang t
   assert.equal(result, undefined, "still reading what is left in the pipe");
   t.mock.timers.tick(1);
   await pending;
-  assert.deepEqual(result, { answer: "the answer", conversationId: "c-1" });
+  assert.deepEqual(result, { answer: "the answer" });
 });
 
 test("a stop that comes after agy has exited ends the run at once", { timeout: 10_000 }, async (t) => {

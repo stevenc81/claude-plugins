@@ -1,24 +1,23 @@
 #!/usr/bin/env node
 // antigravity exec: runs one turn of Gemini through agy, with the command line
-// of `codex exec`, and with commands in a sandbox unless the mode is
-// danger-full-access. See README.md.
+// of `codex exec`, and with commands in a sandbox. See docs/design.md, section 3.
 //
 // This file has no extension, so Node may load it as CommonJS or as an ES
 // module. It uses only what both have: import() in an async function.
 (async () => {
+  // A signal stops the read of the prompt, and the runner then stops agy. The last line is still written. The
+  // handlers come first, before the imports: a signal during them must not end the CLI with no last line.
+  const stop = new AbortController();
+  for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => stop.abort(signal));
+
+  // Node's own modules. The plugin's modules load inside the try below, so that a failure there still ends with the
+  // last line (design, section 3, "Output").
   const fs = await import("node:fs");
   const os = await import("node:os");
   const path = await import("node:path");
-  const { USAGE, parseArgs } = await import("../scripts/lib/args.mjs");
-  const { ExecError, interruptedError, usageError } = await import("../scripts/lib/errors.mjs");
-  const { policyFor, realPath, refuseAgyConfig, resolveAccess, settingsFor, userTempRoot } = await import("../scripts/lib/policy.mjs");
-  const { findRunDir, newRunDir, openStateRoot, prepareTurn, pruneRuns, saveThread } = await import("../scripts/lib/run-folder.mjs");
-  const { runTurn } = await import("../scripts/lib/agy-runner.mjs");
-  const { hasSandbox } = await import("../scripts/lib/sandbox.mjs");
 
   // agy shows the model only the first 192,000 bytes of a message.
   const MAX_PROMPT_BYTES = 190_000;
-  const pluginRoot = realPath(path.resolve(path.dirname(fs.realpathSync(process.argv[1])), ".."));
 
   // Writes all of the text before it returns, so that nothing is lost at exit.
   const write = (fd, text) => {
@@ -33,70 +32,71 @@
   };
   const event = (fields) => write(1, `${JSON.stringify(fields)}\n`);
 
-  // The run rules: a short block after the caller's prompt. A line that
-  // starts with {{sandbox}} is only for the sandbox modes.
-  const runRules = (policy, files) => {
-    const list = (paths, none) => paths.map((p) => `\`${p}\``).join(", ") || none;
-    const values = {
-      project: policy.project,
-      write_roots: list(policy.writeRoots, "none (this run is read-only)"),
-      files: list(files, "none")
-    };
-    return fs
-      .readFileSync(path.join(pluginRoot, "prompts", "run-rules.md"), "utf8")
-      .replace(/^\{\{sandbox\}\}(.*\n?)/gm, (_, line) => (hasSandbox(policy.mode) ? line : ""))
-      .replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
-  };
-
-  const argv = process.argv.slice(2);
-  let json = argv.includes("--json"); // until the arguments are parsed
+  let ExecError = null; // set once errors.mjs has loaded
   let threadId = null;
-  let output = null; // the -o file
   let exitCode = 0;
-  // A signal stops the read of the prompt, and the runner then stops agy. The last line is still written.
-  const stop = new AbortController();
-  for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => stop.abort(signal));
-
-  // The prompt, from stdin. Read as a stream: a synchronous read fails with
-  // EAGAIN on a pipe that the writer made non-blocking, and it cannot be stopped.
-  const readPrompt = () =>
-    new Promise((resolve, reject) => {
-      if (process.stdin.isTTY) return resolve("");
-      const chunks = [];
-      stop.signal.addEventListener("abort", () => reject(interruptedError(stop.signal.reason)), { once: true });
-      process.stdin.on("data", (chunk) => chunks.push(chunk));
-      process.stdin.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-      process.stdin.on("error", reject);
-      return undefined;
-    });
-
   try {
-    const options = parseArgs(argv);
-    if (options.help) {
-      write(1, `${USAGE}\n`);
-      process.exit(0);
-    }
-    json = options.json;
-    if (process.platform !== "darwin") throw usageError("antigravity runs on macOS only: its sandbox is sandbox-exec.");
+    const errors = await import("../scripts/lib/errors.mjs");
+    ExecError = errors.ExecError;
+    const { interruptedError, usageError } = errors;
+    const { parseArgs } = await import("../scripts/lib/args.mjs");
+    const { findFolders, joinPath, policyFor, realDir, realPath, refuseAgyConfig, resolveAccess, settingsFor, userTempRoot } = await import("../scripts/lib/policy.mjs");
+    const { findRunDir, lockRun, newRunDir, openStateRoot, prepareTurn, pruneRuns, replaceFile, saveThread } = await import("../scripts/lib/run-folder.mjs");
+    const { runTurn } = await import("../scripts/lib/agy-runner.mjs");
+    const { exportImages, imageFiles } = await import("../scripts/lib/images.mjs");
+    const pluginRoot = realPath(path.resolve(path.dirname(fs.realpathSync(process.argv[1])), ".."));
 
-    const cwd = process.cwd();
-    // Deleted first, so that an old answer is never taken for this turn's. A
-    // path that cannot get the answer is refused now, not after the whole turn.
-    if (options.output !== null) {
-      const file = path.resolve(cwd, options.output);
-      try {
-        fs.rmSync(file, { force: true });
-        fs.accessSync(path.dirname(file), fs.constants.W_OK);
-      } catch (err) {
-        throw usageError(`The -o file cannot be used: ${options.output} (${err.message})`);
-      }
-      output = file;
-    }
+    // The run rules: a short block after the caller's prompt (design, section 6, "The run rules").
+    const runRules = (policy, files) => {
+      const list = (paths, none) => paths.map((p) => `\`${p}\``).join(", ") || none;
+      const values = {
+        project: policy.project,
+        write_roots: list(policy.writeRoots, "none (this run is read-only)"),
+        files: list(files, "none")
+      };
+      return fs.readFileSync(path.join(pluginRoot, "prompts", "run-rules.md"), "utf8").replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
+    };
+
+    // The prompt, from stdin, also from a terminal, up to its end. Read as a stream: a synchronous read fails with
+    // EAGAIN on a pipe that the writer made non-blocking, and it cannot be stopped. The read stops once the prompt
+    // passes the cap.
+    const readPrompt = () =>
+      new Promise((resolve, reject) => {
+        if (stop.signal.aborted) return reject(interruptedError(stop.signal.reason));
+        const chunks = [];
+        let size = 0;
+        stop.signal.addEventListener("abort", () => reject(interruptedError(stop.signal.reason)), { once: true });
+        process.stdin.on("data", (chunk) => {
+          chunks.push(chunk);
+          size += chunk.length;
+          if (size <= MAX_PROMPT_BYTES) return;
+          process.stdin.destroy();
+          reject(usageError(`The prompt is over ${MAX_PROMPT_BYTES} bytes, the limit with the run rules. Put large inputs in files, and pass them with -i or --read-root.`));
+        });
+        process.stdin.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        process.stdin.on("error", reject);
+        return undefined;
+      });
+
+    // The steps of design, section 3, "Order of a call".
+    // 1. The flags and the prompt.
+    const options = parseArgs(process.argv.slice(2));
+    if (process.platform !== "darwin") throw usageError("antigravity runs on macOS only: its sandbox is sandbox-exec.");
     const prompt = await readPrompt();
-    if (prompt.trim() === "") throw usageError("The prompt is empty. Pass it on stdin.");
-    let schema = null;
-    if (options.schema !== null) {
-      schema = path.resolve(cwd, options.schema);
+    if (prompt === "") throw usageError("The prompt is empty. Pass it on stdin.");
+
+    // 2. The folders of the flags, the folder of -o, and the schema.
+    const cwd = process.cwd();
+    const folders = findFolders(options, cwd);
+    // The -o file, in the real path that its folder has now. A job in a write root can turn that folder, or one
+    // above it, into a symlink during the turn, and -o itself too. So after the turn the folder of -o, as given,
+    // must still lead to this real path, and -o is written with no symlink follow. A trailing / stays: the file
+    // system then makes no file there.
+    const outputGiven = joinPath(options.output, cwd);
+    const outputDir = realDir(path.dirname(outputGiven), "The folder of -o", cwd);
+    const output = path.join(outputDir, path.basename(outputGiven)) + (outputGiven.endsWith("/") ? "/" : "");
+    const schema = options.schema === null ? null : joinPath(options.schema, cwd);
+    if (schema !== null) {
       try {
         JSON.parse(fs.readFileSync(schema, "utf8"));
       } catch (err) {
@@ -104,62 +104,83 @@
       }
     }
 
+    // 3. The state root, pruned.
     const home = realPath(os.homedir());
     const { root: stateRoot, asWritten: stateRootAsWritten } = openStateRoot();
     pruneRuns(stateRoot);
-    const userTmp = userTempRoot();
-    const access = resolveAccess(options, { cwd, home, stateRoot, stateRootAsWritten, pluginRoot, userTmp });
-    // agy gets each root as --add-dir. In danger-full-access they limit nothing, and the policy has none.
-    const roots = [...new Set([...access.readRoots, ...access.writeRoots])];
-    const runDir = options.threadId === null ? newRunDir(stateRoot) : findRunDir(stateRoot, options.threadId);
-    threadId = options.threadId;
-    refuseAgyConfig({ mode: options.mode, roots, runDir, home });
 
-    const policy = policyFor(access, runDir, { search: options.search });
-    const files = prepareTurn(runDir, policy, { pluginRoot, userTmp, network: options.network, files: options.files, cwd });
+    // 4. A follow-up's run folder and its lock, held until this process ends: a second turn in the thread exits 2.
+    let runDir;
+    if (options.threadId === null) runDir = newRunDir(stateRoot);
+    else {
+      runDir = findRunDir(stateRoot, options.threadId);
+      threadId = options.threadId;
+      lockRun(runDir, threadId);
+    }
+
+    // 5. The checks of the paths and of the sandbox.
+    const userTmp = userTempRoot();
+    const access = resolveAccess(folders, { home, stateRoot, stateRootAsWritten, pluginRoot, userTmp });
+    refuseAgyConfig({ roots: access.readRoots, runDir, home });
+    const policy = policyFor(access, runDir, { search: options.search, home: options.untrusted ? null : home });
+
+    // 6. A new thread's run folder and its lock.
+    if (options.threadId === null) lockRun(runDir, null);
+
+    // 7. The set-up of the turn, and agy.
+    const files = prepareTurn(runDir, policy, { pluginRoot, userTmp, network: options.network, untrusted: options.untrusted, files: options.files, cwd });
     const fullPrompt = prompt + runRules(policy, files);
     if (Buffer.byteLength(fullPrompt) > MAX_PROMPT_BYTES) {
       throw usageError(
         `The prompt with the run rules is ${Buffer.byteLength(fullPrompt)} bytes; the limit is ${MAX_PROMPT_BYTES}. Put large inputs in files, and pass them with -i or --read-root.`
       );
     }
-
+    // The images of the thread before this turn. A new thread has none: its ID comes with the first event.
+    const imagesBefore = options.threadId === null ? new Map() : imageFiles(home, options.threadId);
     const { answer } = await runTurn({
       prompt: fullPrompt,
       cwd: runDir,
       model: options.model,
-      addDirs: roots,
+      addDirs: access.readRoots,
       conversationId: options.threadId,
       settings: settingsFor(policy),
-      dangerouslySkipPermissions: !hasSandbox(policy.mode),
       jsonSchema: schema,
       gateLog: policy.log,
       abort: stop.signal,
       onThread: (id) => {
         if (options.threadId === null) saveThread(stateRoot, id, runDir);
         threadId = id;
-        if (json) event({ type: "thread.started", thread_id: id });
+        event({ type: "thread.started", thread_id: id });
       },
-      onEvent: (line) => {
-        if (json) write(1, `${line}\n`);
-      }
+      onEvent: (line) => write(1, `${line}\n`)
     });
-    if (output) fs.writeFileSync(output, answer);
-    if (json) event({ type: "turn.completed", thread_id: threadId });
-    else write(1, answer.endsWith("\n") ? answer : `${answer}\n`);
+
+    // 8. -o, then the images (design, section 3, "Output").
+    let kept = false;
+    try {
+      kept = realPath(path.dirname(outputGiven)) === outputDir;
+    } catch {
+      /* the folder is gone */
+    }
+    if (!kept) {
+      throw new ExecError("internal", `The folder of -o changed during the turn: ${path.dirname(outputGiven)} no longer leads to ${outputDir}, so nothing was written there.`);
+    }
+    replaceFile(output, answer);
+    exportImages(home, threadId, imagesBefore, outputDir, (copy) => event({ type: "image.saved", path: copy }));
+    // A signal that came during this work has not run its handler yet. Two turns of the event loop: the poll
+    // between them runs it, and the call still ends with 143 or 130 (design, section 7, "Stop").
+    await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+    if (stop.signal.aborted) throw interruptedError(stop.signal.reason);
+    event({ type: "turn.completed", thread_id: threadId });
   } catch (err) {
-    const known = err instanceof ExecError;
+    const known = ExecError !== null && err instanceof ExecError;
     const reason = known ? err.reason : "internal";
     const message = String(err?.message ?? err).replace(/\s+/g, " ").trim();
     exitCode = known ? err.exitCode : 1;
     // The CLI's own line first, then the last 20 lines of agy's stderr.
     const agyStderr = known && err.stderr ? `${err.stderr.split("\n").slice(-20).join("\n")}\n` : "";
     // Each step by itself: a closed stderr must not drop the last line on stdout, and the exit code tells in any case.
-    for (const step of [
-      () => output && fs.rmSync(output, { force: true }), // -o exists only on exit 0
-      () => write(2, `${message}\n${agyStderr}`),
-      () => json && event({ type: "turn.failed", thread_id: threadId, error: { reason, message } })
-    ]) {
+    for (const step of [() => write(2, `${message}\n${agyStderr}`), () => event({ type: "turn.failed", thread_id: threadId, error: { reason, message } })]) {
       try {
         step();
       } catch {

@@ -2,6 +2,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import { ExecError, interruptedError } from "./errors.mjs";
+import { ID } from "./run-folder.mjs";
 
 // The time limit of a turn. Without one, a run can wait on agy background tasks.
 export const TIME_LIMIT_MS = 7_200_000;
@@ -35,21 +36,6 @@ const QUOTA_MARKER = new RegExp(
   "i"
 );
 
-/**
- * True when an `AGY_ERROR` line reports a used-up quota. A JSON line is judged
- * only by its status and HTTP code, because its message can mention the quota
- * for other reasons. A line that is not JSON is judged by its words.
- */
-function isQuotaAgyError(line) {
-  let e;
-  try {
-    e = JSON.parse(line);
-  } catch {
-    return QUOTA_MARKER.test(line);
-  }
-  return e?.status === "RESOURCE_EXHAUSTED" || e?.code === 429;
-}
-
 // agy stops a run when content safety filters block a response. Not seen live:
 // which field holds the stop reason. The runner checks `stop_reason` on the
 // result and on each step. The model's answer is never checked, because it can
@@ -57,56 +43,41 @@ function isQuotaAgyError(line) {
 const CONTENT_FILTER_MARKER = /blocked by content safety filters|STOP_REASON_CONTENT_FILTER/i;
 const CONTENT_FILTER_STOP = "STOP_REASON_CONTENT_FILTER";
 
-// The first of agy's own error texts that reports a block, or null: each
-// `AGY_ERROR:` line on stderr, JSON or plain text, and the result's error.
-function contentFilterText(stderr, result) {
-  const lines = stderr.split("\n").filter((line) => line.startsWith("AGY_ERROR:"));
-  const resultError = typeof result?.error === "string" ? result.error : "";
-  return [...lines, resultError].find((text) => CONTENT_FILTER_MARKER.test(text)) ?? null;
-}
-
-function isAuthMessage(text) {
-  const t = text.toLowerCase();
-  return ["not signed in", "sign in", "unauthorized", "login", "authenticate"].some((word) => t.includes(word));
-}
+// The first `AGY_ERROR:` line of agy's text, JSON or plain, that reports a block, or null.
+const blockedLine = (text) => text.split("\n").find((line) => line.startsWith("AGY_ERROR:") && CONTENT_FILTER_MARKER.test(line)) ?? null;
+const blockedMessage = (blocked) => `Content safety filters blocked Gemini's response, so agy stopped the run: ${blocked}`;
+const plainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 // agy prints `AGY_ERROR: {...}` lines on stderr for model and agent errors.
 const AGY_ERROR_LINE = /^AGY_ERROR:\s*(\{.*\})\s*$/;
 
-// True when an `AGY_ERROR` line has this status. A line that is not JSON is judged by its words.
-function hasStatus(line, status) {
-  try {
-    return JSON.parse(line)?.status === status;
-  } catch {
-    return line.includes(status);
-  }
-}
-
-// A usable `result` event payload: an object with a string response and a
-// conversation ID. Anything else means agy changed its output.
-function isValidResult(result) {
-  return (
-    result != null &&
-    typeof result === "object" &&
-    !Array.isArray(result) &&
-    typeof result.response === "string" &&
-    typeof result.conversation_id === "string" &&
-    result.conversation_id !== ""
-  );
-}
-
-// The reason and the message for a turn that agy ended with an error. Every
-// `AGY_ERROR` line counts, not only the first: agy can print one for an error
-// that it got over, and then the one that ended the turn. The order of the
-// tests: unknown model (its text lists display names with words of the other
-// tests), then quota, then sign-in, then the time limit.
-function classifyFailure({ code, signal, result, plain, stderr, model, seconds }) {
+// The reason and the message for a turn that agy ended with an error (design,
+// section 7, "How a turn ends", item 3). Every `AGY_ERROR` line counts, not
+// only the first: agy can print one for an error that it got over, and then
+// the one that ended the turn. The order of the tests: unknown model (exit 2;
+// its text lists display names with words of the other tests), then quota
+// (exit 3), then for exit 1 a content-safety block (`blocked`), sign-in and
+// the time limit. `stderr` is all that agy wrote other than its events.
+// `ranOut`: agy ran for its whole time limit.
+function classifyFailure({ code, signal, result, stderr, model, seconds, blocked, ranOut }) {
   const SIGN_IN = "Run `agy -p hello` once in a terminal to sign in, then retry.";
   const quota = (detail) => ["usage_limit", `agy has no quota left for "${model}": ${detail}`];
   const timedOut = PRINT_TIMEOUT_MARKER.test(stderr);
   const timeout = ["timeout", `agy hit its time limit (${seconds}s).`];
   const lines = stderr.split("\n");
-  const errors = lines.map((line) => line.match(AGY_ERROR_LINE)?.[1]).filter(Boolean);
+  // Each AGY_ERROR line, parsed once. A JSON line is judged only by its status and HTTP code, because its message
+  // can mention the quota for other reasons. A line that is not JSON is judged by its words.
+  const errors = lines
+    .map((line) => line.match(AGY_ERROR_LINE)?.[1])
+    .filter(Boolean)
+    .map((raw) => {
+      try {
+        return { raw, json: JSON.parse(raw) };
+      } catch {
+        return { raw, json: null };
+      }
+    });
+  const raws = errors.map((e) => e.raw).join("; ");
   const resultError = typeof result?.error === "string" ? result.error : "";
   // What agy said in plain words: stderr without the AGY_ERROR lines, and the
   // result's error. Both, so that unrelated stderr, such as a warning, cannot
@@ -114,19 +85,21 @@ function classifyFailure({ code, signal, result, plain, stderr, model, seconds }
   const words = [lines.filter((line) => !AGY_ERROR_LINE.test(line)).join("\n").trim(), resultError].filter(Boolean).join("; ");
 
   if (UNKNOWN_MODEL_MARKER.test(`${stderr}\n${resultError}`)) return ["usage", `agy does not know the model "${model}". Run \`agy models\` to see the model IDs.`];
-  const quotaError = errors.find(isQuotaAgyError);
-  if (quotaError) return quota(quotaError);
+  const quotaError = errors.find(({ raw, json }) => (json ? json.status === "RESOURCE_EXHAUSTED" || json.code === 429 : QUOTA_MARKER.test(raw)));
+  if (quotaError) return quota(quotaError.raw);
   if (QUOTA_MARKER.test(words)) return quota(words);
+  if (blocked) return ["agy_error", blockedMessage(blocked)];
   if (errors.length > 0) {
-    if (errors.some((line) => hasStatus(line, "UNAUTHENTICATED"))) return ["agy_error", `agy is not signed in: ${errors.join("; ")} ${SIGN_IN}`];
+    if (errors.some(({ raw, json }) => (json ? json.status === "UNAUTHENTICATED" : raw.includes("UNAUTHENTICATED")))) return ["agy_error", `agy is not signed in: ${raws} ${SIGN_IN}`];
     if (timedOut) return timeout;
-    return ["agy_error", `agy reported an error (exit ${code ?? signal}): ${errors.join("; ")}`];
+    return ["agy_error", `agy reported an error (exit ${code ?? signal}): ${raws}`];
   }
-  const detail = words || plain.trim() || `exit ${code ?? signal}`;
-  if (isAuthMessage(detail)) return ["agy_error", `agy is not signed in: ${detail} ${SIGN_IN}`];
+  const detail = words || `exit ${code ?? signal}`;
+  if (/not signed in|sign in|unauthorized|login|authenticate/i.test(detail)) return ["agy_error", `agy is not signed in: ${detail} ${SIGN_IN}`];
   // agy exits with code 3 when --print-timeout cuts a turn short. It uses the
-  // same code for the AGY_ERROR lines above, which say what they are.
-  if (timedOut || code === 3) return timeout;
+  // same code for the AGY_ERROR lines above, which say what they are, so a bare
+  // exit 3 is a time limit only when agy ran that long.
+  if (timedOut || (code === 3 && ranOut)) return timeout;
   return ["agy_error", `agy failed (${code ?? signal}): ${detail}`];
 }
 
@@ -149,9 +122,9 @@ function gateDenials(gateLog) {
 }
 
 /**
- * Runs one turn of agy in the run folder `cwd`, and resolves with
- * `{answer, conversationId}`. Every failure rejects with an ExecError that
- * holds agy's stderr.
+ * Runs one turn of agy in the run folder `cwd` (design, section 7), and
+ * resolves with `{answer}`. Every failure rejects with an ExecError that holds
+ * agy's stderr.
  *
  * The prompt goes to agy on stdin as one stream-json `user` message, so `ps`
  * cannot see it and no argv size limit applies. stdin is then closed, which
@@ -160,23 +133,23 @@ function gateDenials(gateLog) {
  * `--disable-slash-commands` keeps a prompt that starts with `/` from running
  * as a local agy command.
  *
- * agy writes one JSON event per line. `onThread(id)` is called once, with the
- * first conversation ID that an event holds, before any `onEvent`. Then
- * `onEvent(line)` gets each event as agy wrote it. Lines that are not JSON
- * objects are kept with agy's stderr. With `conversationId`, the turn
- * continues that conversation. agy starts a new conversation without an error
- * when it does not know the ID, so the first ID is compared with the one asked
- * for: if they differ, the runner stops agy and rejects with the `thread`
- * error, and no callback is ever called.
+ * agy writes one JSON event per line: a JSON object with an `event` key and no
+ * `type` key. Any other line is kept with agy's stderr. `onThread(id)` is
+ * called once, with the first conversation ID that an event holds, before any
+ * `onEvent`. Then `onEvent(line)` gets each event as agy wrote it, also those
+ * that came before the ID. A turn whose events give no conversation ID passes
+ * none on, and fails. With `conversationId`, the turn continues that
+ * conversation. agy starts a new conversation without an error when it does
+ * not know the ID, so the first ID is compared with the one asked for: if
+ * they differ, the runner stops agy and rejects with the `thread` error, and
+ * no callback is ever called.
  *
- * The answer is the last result's `response`, or its `structured_output` as
- * JSON text when `jsonSchema` is set. A turn with no answer fails (`empty`):
- * agy can report success with no structured output, and it ends a run with an
- * empty answer when its own permission check refuses a tool call. The message
- * then names the calls in `gateLog` and in agy's `denied_actions`.
- *
- * `dangerouslySkipPermissions` passes --dangerously-skip-permissions, only for
- * danger-full-access: agy then asks for no permission rule.
+ * The answer is the last result's `response`, a string that is not blank, or
+ * its `structured_output` as JSON text when `jsonSchema` is set. A turn with
+ * no answer fails (`empty`): agy can report success with no structured
+ * output, and it ends a run with an empty answer when its own permission
+ * check refuses a tool call. The message then names the calls in `gateLog`
+ * and in agy's `denied_actions`.
  *
  * agy starts in the caller's process group, so a signal to that group reaches
  * both. When `abort` (an AbortSignal whose reason is the signal name) fires,
@@ -190,7 +163,6 @@ export function runTurn({
   addDirs = [],
   conversationId = null,
   settings,
-  dangerouslySkipPermissions = false,
   jsonSchema = null,
   gateLog = null,
   timeoutMs = TIME_LIMIT_MS,
@@ -210,7 +182,6 @@ export function runTurn({
     "--output-format=stream-json",
     "--disable-slash-commands",
     `--settings=${JSON.stringify(settings)}`,
-    ...(dangerouslySkipPermissions ? ["--dangerously-skip-permissions"] : []),
     ...(jsonSchema ? [`--json-schema=${jsonSchema}`] : []),
     `--print-timeout=${seconds}s`
   ];
@@ -220,7 +191,7 @@ export function runTurn({
     let settled = false;
     let stopError = null; // set once the run is being stopped
     let result; // the payload of the last `result` event, not yet checked
-    let plain = ""; // stdout lines that are not JSON objects
+    let plain = ""; // stdout lines that are not events, kept with agy's stderr
     let partLine = ""; // the end of stdout that has no newline yet
     let stderr = "";
     let threadId = null; // the first conversation ID that an event held
@@ -228,7 +199,7 @@ export function runTurn({
     let compacted = false;
     let errorStep = false; // an error_message step so far
     let lostTask = false; // an error_message step came before a compaction
-    let filterDetail = null; // what reported a content-safety block in stdout, if anything
+    let filterDetail = null; // what reported a content-safety block in an event, if anything
     let exited = false; // agy has exited; its stdout and stderr may still be open
     let killTimer;
     let giveUpTimer;
@@ -270,11 +241,8 @@ export function runTurn({
         giveUpTimer = setTimeout(stopped, GIVE_UP_MS);
       }, STOP_GRACE_MS);
     };
-    const stopped = () =>
-      finish(() => {
-        stopError.stderr = agyOutput();
-        reject(stopError);
-      });
+    // The CLI stopped agy, and agy reported no failure: the error holds none of agy's text.
+    const stopped = () => finish(() => reject(stopError));
     const onAbort = () => stop(interruptedError(abort.reason));
     abort?.addEventListener("abort", onAbort);
 
@@ -289,14 +257,14 @@ export function runTurn({
     };
 
     const readLine = (line) => {
-      if (stopError || !line.trim()) return;
+      if (stopError) return;
       let event;
       try {
         event = JSON.parse(line);
       } catch {
         event = null;
       }
-      if (event === null || typeof event !== "object" || Array.isArray(event)) {
+      if (!plainObject(event) || !Object.hasOwn(event, "event") || Object.hasOwn(event, "type")) {
         plain += `${line}\n`;
         return;
       }
@@ -313,13 +281,21 @@ export function runTurn({
         compacted = true;
         if (errorStep) lostTask = true;
       }
+      // A result event with no payload object is still a result event, with no answer.
       if (event.event === "result") {
-        result = event.result;
-        if (result?.stop_reason === CONTENT_FILTER_STOP) filterDetail ??= `stop reason ${CONTENT_FILTER_STOP}`;
+        result = plainObject(event.result) ? event.result : {};
+        if (result.stop_reason === CONTENT_FILTER_STOP) filterDetail ??= `stop reason ${CONTENT_FILTER_STOP}`;
+        if (typeof result.error === "string" && CONTENT_FILTER_MARKER.test(result.error)) filterDetail ??= result.error;
       }
 
-      const id = [event.conversation_id, step?.conversation_id, event.result?.conversation_id].find((v) => typeof v === "string" && v !== "");
-      if (threadId === null && id) {
+      // The first conversation ID that an event has, of any type: one that breaks the thread ID rule stops the run. An
+      // empty one is none: agy wrote `"conversation_id":""` in the result of a run that it canceled at once.
+      const id = [event.conversation_id, step?.conversation_id, event.result?.conversation_id].find((v) => v !== undefined && v !== null && v !== "");
+      if (threadId === null && id !== undefined) {
+        if (typeof id !== "string" || !ID.test(id)) {
+          stop(new ExecError("internal", `agy gave a conversation ID that breaks the thread ID rule: ${JSON.stringify(id)}. The turn was stopped.`));
+          return;
+        }
         if (conversationId && id !== conversationId) {
           stop(new ExecError("thread", `agy does not know the thread ${conversationId}: it started a new conversation, ${id}. The turn was stopped.`));
           return;
@@ -343,9 +319,13 @@ export function runTurn({
       stderr += chunk;
     });
 
+    const startedAt = Date.now();
     const wallTimer = setTimeout(() => stop(new ExecError("timeout", `agy did not exit ${EXIT_GRACE_MS / 1000}s after its time limit (${seconds}s).`)), timeoutMs + EXIT_GRACE_MS);
 
+    // Only a failed start ends the run here. An error while a stop runs, or after agy started (it has a PID), leaves
+    // the end to the stop or to agy's exit, so that the CLI ends, and frees the lock, only after agy is gone.
     proc.on?.("error", (err) => {
+      if (stopError || proc.pid !== undefined) return;
       fail("agy_error", err?.code === "ENOENT" ? "agy was not found on PATH. Install Antigravity CLI, then run `agy --version`." : `agy could not start: ${err?.message ?? err}`);
     });
 
@@ -359,38 +339,38 @@ export function runTurn({
     });
     proc.on?.("close", (code, signal) => ended(code, signal));
 
+    // The first item of design, section 7, "How a turn ends", that applies decides. Item 1, a stop, and item 2,
+    // a failed start, end the run before this.
     const ended = (code, signal) => {
       if (settled) return undefined;
-      if (!stopError) readLine(partLine);
-      // No event held a conversation ID: the events are passed on without one.
-      if (!stopError) for (const line of waiting.splice(0)) call(onEvent, line);
+      if (!stopError && partLine !== "") readLine(partLine);
       if (stopError) return stopped();
-      // Before the exit code and the status: agy can report a block and still
-      // end with exit 0 and status SUCCESS.
-      const blocked = filterDetail ?? contentFilterText(stderr, result);
-      if (blocked) return fail("agy_error", `Content safety filters blocked Gemini's response, so agy stopped the run: ${blocked}`);
-      // A turn that ended with status ERROR fails also on exit 0, so that a
-      // quota or model error keeps its reason.
-      if (code !== 0 || result?.status === "ERROR") return fail(...classifyFailure({ code, signal, result, plain, stderr, model, seconds }));
-      // agy can return a partial answer with exit 0 at its time limit; only the stderr marker tells.
-      if (PRINT_TIMEOUT_MARKER.test(stderr)) return fail("timeout", `agy hit its time limit (${seconds}s).`);
-      if (!isValidResult(result)) {
-        const got = result === undefined ? "" : ` (got ${JSON.stringify(result).slice(0, 200)})`;
-        return fail("agy_error", `agy exited without a valid result${got}. The agy command line may have changed.`);
+      // agy's text: the stdout lines that are not events, and its stderr. The tests below read both.
+      const text = `${plain}${stderr}`;
+      // Item 3: a turn that ended with status ERROR fails also on exit 0, so that a quota or model error keeps its reason.
+      const blocked = filterDetail ?? blockedLine(text);
+      if (code !== 0 || result?.status === "ERROR") {
+        return fail(...classifyFailure({ code, signal, result, stderr: text, model, seconds, blocked, ranOut: Date.now() - startedAt >= timeoutMs }));
       }
-      // agy's docs name CANCELED, INTERRUPTED, INVALID, WAITING and RUNNING
-      // besides SUCCESS and ERROR: the turn did not finish, so its text is not an answer.
-      if (typeof result.status === "string" && result.status !== "SUCCESS") {
-        return fail("agy_error", `agy ended the turn with status ${result.status}, not SUCCESS.`);
-      }
+      // Item 4: agy can report a block and still end with exit 0 and status SUCCESS.
+      if (blocked) return fail("agy_error", blockedMessage(blocked));
+      // Item 5: agy can return a partial answer with exit 0 at its time limit; only the stderr marker tells.
+      if (PRINT_TIMEOUT_MARKER.test(text)) return fail("timeout", `agy hit its time limit (${seconds}s).`);
+      // Item 6. agy's docs name CANCELED, INTERRUPTED, INVALID, WAITING and RUNNING besides SUCCESS and ERROR: the
+      // turn did not finish, so its text is not an answer.
+      if (result === undefined) return fail("agy_error", "agy exited without a result event. The agy command line may have changed.");
+      if (Object.hasOwn(result, "status") && result.status !== "SUCCESS") return fail("agy_error", `agy ended the turn with status ${result.status}, not SUCCESS.`);
+      if (threadId === null) return fail("agy_error", "agy's events gave no conversation ID, so the turn has no thread. The agy command line may have changed.");
       // JSON null, false, 0 and "" are answers too; only a missing field is none.
-      const hasAnswer = jsonSchema ? Object.hasOwn(result, "structured_output") : result.response.trim() !== "";
+      const hasAnswer = jsonSchema ? Object.hasOwn(result, "structured_output") : typeof result.response === "string" && result.response.trim() !== "";
+      // Item 7.
       if (compacted && (lostTask || !hasAnswer)) {
         return fail(
           "agy_error",
           `agy compacted the conversation after ${lostTask ? "an error step" : "a turn"}, and the answer ${hasAnswer ? "may not fit the task" : "is empty"}. The model most likely lost the task: pass less text, or a smaller file.`
         );
       }
+      // Item 8.
       if (!hasAnswer) {
         const refused = (Array.isArray(result.denied_actions) ? result.denied_actions : []).map((a) => a?.action ?? JSON.stringify(a));
         const denied = gateLog ? gateDenials(gateLog) : [];
@@ -401,7 +381,7 @@ export function runTurn({
             (refused.length > 0 ? ` agy's own check refused: ${refused.join(", ")}.` : "")
         );
       }
-      return finish(() => resolve({ answer: jsonSchema ? JSON.stringify(result.structured_output) : result.response, conversationId: result.conversation_id }));
+      return finish(() => resolve({ answer: jsonSchema ? JSON.stringify(result.structured_output) : result.response }));
     };
 
     // A child that exits before it reads its input (a failed start) closes the

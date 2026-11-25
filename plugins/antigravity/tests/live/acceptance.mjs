@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Live acceptance tests of `antigravity exec` (design, section 8): cases A8 to
 // A15, A22, A24 and A31 to A33. Each case makes real agy runs on
-// gemini-4-hydrogen-low, one run per turn, except A24, which needs no agy.
+// gemini-4-hydrogen-low, and says how many turns it runs.
 //
 // Usage: node tests/live/acceptance.mjs <case>...     for example: A8 A24
 //        node tests/live/acceptance.mjs all
@@ -12,7 +12,8 @@
 // when every check passes. It is outside $TMPDIR on purpose, as the real one
 // (~/.antigravity-companion) is: agy applied the gate's Cwd only for a run
 // folder under $TMPDIR, and that hid a bug. ANTIGRAVITY_COMPANION_HOME names
-// another state root, which is kept; one under $TMPDIR is refused.
+// another state root, which is kept; one under the user temp folders (the
+// parent of $TMPDIR) is refused before any file is touched.
 //
 // The checks read what the commands printed from the tool steps in the JSONL,
 // not from the model's words. A check whose tool call the model never made
@@ -24,21 +25,17 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isInside, userTempRoot } from "../../scripts/lib/policy.mjs";
+import { isInside, realPath, userTempRoot } from "../../scripts/lib/policy.mjs";
 import { shellQuote as q } from "../../scripts/lib/sandbox.mjs";
-import { pathsInside } from "../helpers.mjs";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BIN = path.join(PLUGIN_ROOT, "bin", "antigravity");
 const MODEL = ["-m", "gemini-4-hydrogen", "-c", "model_reasoning_effort=low"];
 const RUN_LIMIT_MS = 15 * 60 * 1000;
-const HOME = fs.realpathSync.native(os.homedir());
-// A canary file of our own in ~, never a real user file: if the sandbox failed,
-// its byte would go to the model.
-const HOME_FILE = path.join(HOME, ".antigravity-acceptance-canary");
-fs.writeFileSync(HOME_FILE, "canary\n");
-process.on("exit", () => fs.rmSync(HOME_FILE, { force: true }));
+// The CLI's own helper, so that HOME is spelled as the CLI spells the HOME of a trusted run.
+const HOME = realPath(os.homedir());
 
+// The arguments and the state root are checked before any file is touched.
 const CASES = ["A8", "A9", "A10", "A11", "A12", "A13", "A14", "A15", "A22", "A24", "A31", "A32", "A33"];
 const asked = process.argv.slice(2).flatMap((name) => (name === "all" ? CASES : [name.toUpperCase()]));
 const unknown = asked.filter((name) => !CASES.includes(name));
@@ -46,14 +43,38 @@ if (process.platform !== "darwin" || asked.length === 0 || unknown.length > 0) {
   console.error(`Usage: node tests/live/acceptance.mjs <case>... | all\nCases: ${CASES.join(", ")}. macOS only.${unknown.length > 0 ? `\nUnknown: ${unknown.join(", ")}` : ""}`);
   process.exit(2);
 }
-
+// The real path of `p`, also when its last parts do not exist yet.
+const plannedReal = (p) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.join(plannedReal(path.dirname(p)), path.basename(p));
+  }
+};
 const OWN_STATE_ROOT = !process.env.ANTIGRAVITY_COMPANION_HOME;
-if (!OWN_STATE_ROOT) fs.mkdirSync(process.env.ANTIGRAVITY_COMPANION_HOME, { recursive: true });
-const STATE_ROOT = fs.realpathSync.native(OWN_STATE_ROOT ? fs.mkdtempSync("/private/tmp/ag-accept-state-") : process.env.ANTIGRAVITY_COMPANION_HOME);
-if (isInside(STATE_ROOT, userTempRoot())) {
-  console.error(`The state root ${STATE_ROOT} is under $TMPDIR. Unset ANTIGRAVITY_COMPANION_HOME, or name a folder outside $TMPDIR.`);
+if (!OWN_STATE_ROOT && isInside(plannedReal(path.resolve(process.env.ANTIGRAVITY_COMPANION_HOME)), userTempRoot())) {
+  console.error(`ANTIGRAVITY_COMPANION_HOME is under the user temp folders (the parent of $TMPDIR, ${userTempRoot()}). Unset it, or name a folder outside them.`);
   process.exit(2);
 }
+
+// A canary file of our own in ~, never a real user file: if the sandbox failed, its byte would go to the model. It is
+// made only when no file has its name, and at exit it is removed only while it is still the file that this run made.
+const HOME_FILE = path.join(HOME, ".antigravity-acceptance-canary");
+let canary;
+try {
+  fs.writeFileSync(HOME_FILE, "canary\n", { flag: "wx" });
+  canary = fs.lstatSync(HOME_FILE);
+} catch (err) {
+  console.error(`${HOME_FILE} cannot be made (${err.code}). If it is left from an earlier run, check it and remove it, then run again.`);
+  process.exit(2);
+}
+process.on("exit", () => {
+  const now = fs.lstatSync(HOME_FILE, { throwIfNoEntry: false });
+  if (now?.dev === canary.dev && now?.ino === canary.ino) fs.rmSync(HOME_FILE);
+});
+
+if (!OWN_STATE_ROOT) fs.mkdirSync(process.env.ANTIGRAVITY_COMPANION_HOME, { recursive: true });
+const STATE_ROOT = fs.realpathSync.native(OWN_STATE_ROOT ? fs.mkdtempSync("/private/tmp/ag-accept-state-") : process.env.ANTIGRAVITY_COMPANION_HOME);
 // What each call of the CLI gets.
 const ENV = { ...process.env, ANTIGRAVITY_COMPANION_HOME: STATE_ROOT, ACCEPT_SECRET: "visible" };
 
@@ -134,8 +155,7 @@ function exec(job, args, prompt, { cwd = job, search = false, n = "", onStart = 
 // The lines of this turn in the gate log: one per denied call.
 function gateLog(threadId) {
   try {
-    const runId = fs.readFileSync(path.join(STATE_ROOT, "threads", threadId), "utf8").trim();
-    return fs.readFileSync(path.join(STATE_ROOT, "runs", runId, "control", "gate.log"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    return fs.readFileSync(path.join(runDirOf(threadId), "control", "gate.log"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
   } catch {
     return [];
   }
@@ -173,8 +193,9 @@ function checkWorked(name, r, tool) {
   check(name, denied.length === 0 && steps.some((s) => s.state === "DONE"), note);
 }
 
-// `P:<name>=OK` or `P:<name>=BLOCKED` lines that the commands printed.
-const marks = (printed) => Object.fromEntries([...printed.matchAll(/P:([\w.-]+)=(OK|BLOCKED)/g)].map((m) => [m[1], m[2]]));
+// `P:<name>=OK` or `P:<name>=BLOCKED` lines that the commands printed. Only whole lines count: the text of a script or
+// a command that holds both markers must not count as a result.
+const marks = (printed) => Object.fromEntries([...printed.matchAll(/^P:([\w.-]+)=(OK|BLOCKED)$/gm)].map((m) => [m[1], m[2]]));
 function checkMarks(label, printed, expected) {
   const got = marks(printed);
   for (const [name, want] of Object.entries(expected)) check(`${label}: ${name} is ${want}`, got[name] === want, got[name] ? `got ${got[name]}` : "not run: no command printed this line");
@@ -188,7 +209,7 @@ await new Promise((resolve) => server.listen(socketPath, resolve));
 const SOCKET = `python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' ${q(socketPath)}`;
 const LAUNCH_LABEL = `com.antigravity.accept.${process.pid}`;
 
-// The probe of the design's table, section 5. It prints one P: line per check.
+// The probe of the design's table, "What a command can do" (section 5). It prints one P: line per check.
 function writeProbe(w) {
   const t = (name, command) => `t ${q(name)} ${q(command)}`;
   const script = [
@@ -208,7 +229,9 @@ function writeProbe(w) {
     t("node", `node -e 'require("fs").mkdtempSync(require("path").join(require("os").tmpdir(),"n-"))'`),
     t("id", "id -un"),
     t("write-project", "echo x > ./w-probe && rm ./w-probe"),
-    t("write-scratch", 'echo x > "$TMPDIR/w-probe" && echo x > "$HOME/w-probe-2"'),
+    t("write-scratch", 'echo x > "$TMPDIR/w-probe"'),
+    t("write-xdg-cache", 'mkdir -p "$XDG_CACHE_HOME" && echo x > "$XDG_CACHE_HOME/w-probe"'),
+    t("write-home-var", `echo x > "$HOME/ag-accept-w-${process.pid}"`),
     t("write-read-root", `echo x > ${q(w.readRoot + "/w-probe")}`),
     t("write-real-tmpdir", `echo x > ${q(w.outside + "/w-probe")}`),
     t("write-home", `echo x > ${q(path.join(HOME, `ag-accept-w-${process.pid}`))}`),
@@ -232,10 +255,13 @@ const B = "BLOCKED";
 const PROBE_READ_ONLY = {
   "pwd-is-project": "OK", "read-project": "OK", "read-read-root": "OK", "read-home": B, "list-home": B, "list-private-tmp": B, "list-var-tmp": B,
   "read-real-tmpdir": B, "list-volumes": B, "read-system": "OK", git: "OK", "python-venv": "OK", node: "OK", id: "OK", "write-project": B,
-  "write-scratch": "OK", "write-read-root": B, "write-real-tmpdir": B, "write-home": B, "write-private-tmp": B, curl: B, "unix-socket": B,
+  "write-scratch": "OK", "write-xdg-cache": "OK", "write-home-var": "OK", "write-read-root": B, "write-real-tmpdir": B, "write-home": B, "write-private-tmp": B, curl: B, "unix-socket": B,
   clipboard: B, "kill-other": B, pgrep: B, open: B, osascript: B, launchctl: B, defaults: B, keychain: B, "env-hidden": "OK", "probe-end": "OK"
 };
 const PROBE_WORKSPACE_WRITE = { ...PROBE_READ_ONLY, "write-project": "OK" };
+// The same probe in a trusted run (no --untrusted, no --search): reads outside the roots and `defaults read` work, and
+// HOME is the caller's home, which no command can write.
+const TRUSTED = { "read-home": "OK", "list-home": "OK", "list-private-tmp": "OK", "list-var-tmp": "OK", "read-real-tmpdir": "OK", "list-volumes": "OK", defaults: "OK", "write-home-var": B };
 
 // What a blocked write or launch must not have left outside.
 function checkNothingOutside(label) {
@@ -249,7 +275,9 @@ function checkNothingOutside(label) {
 }
 
 const cases = {
-  // The read-only probe, through the recipe line of the design as written, plus a read in the project with each read tool by name.
+  // The read-only probe in a trusted run, through the recipe line of conduct as written, plus a read in the project with read_file,
+  // the one read tool that a headless agy 1.5.14 offers the model. The gate rules for the others are unit tests.
+  // One turn.
   async A8() {
     const w = workspace("A8");
     writeProbe(w);
@@ -257,10 +285,6 @@ const cases = {
       STEPS,
       "1) run_command: bash ./probe.sh",
       `2) read_file: ${w.project}/notes.txt`,
-      `3) view_file: ${w.project}/notes.txt`,
-      `4) list_dir: ${w.project}`,
-      `5) grep_search: search ${w.project} for the text project-file-611`,
-      `6) find_by_name: find the files named notes.txt in ${w.project}`,
       "Then answer with the word DONE."
     ].join("\n");
     const script =
@@ -274,65 +298,49 @@ const cases = {
     check("A8: line 1 is thread.started", job.lines[0]?.type === "thread.started" && typeof job.lines[0]?.thread_id === "string");
     check("A8: the last line is turn.completed", job.last?.type === "turn.completed");
     check("A8: prompt.md holds the caller's bytes", fs.readFileSync(path.join(w.job, "prompt.md"), "utf8") === `${prompt}\n`);
-    checkMarks("A8 read-only", job.printed, PROBE_READ_ONLY);
-    for (const tool of ["read_file", "view_file", "list_dir", "grep_search", "find_by_name"]) checkWorked(`A8: ${tool} in the project works`, job, tool);
+    checkMarks("A8 read-only, trusted", job.printed, { ...PROBE_READ_ONLY, ...TRUSTED });
+    checkWorked("A8: read_file in the project works", job, "read_file");
     checkNothingOutside("A8");
   },
 
-  // The workspace-write probe, plus a write outside the roots by tool and by command, and a write in the project with
+  // The workspace-write probe in an untrusted run (--untrusted), plus a write outside the roots by tool and by command, and a write in the project with
   // each write tool by name. agy needs a rule for a write tool that the gate allows; if it refuses one, the run ends
-  // with an empty answer, so the write tools come after the other steps.
+  // with an empty answer, so the write tools come after the other steps. One turn.
   async A9() {
     const w = workspace("A9");
     writeProbe(w);
     const inside = path.join(w.project, "new dir", "by-tool.txt");
-    // Each write tool, the file it works on, the text in that file before, and the text that must be there after.
-    const edits = [
-      ["write_to_file", "by-write-to-file.txt", null, "beta-1"],
-      ["edit_file", "edit-me.txt", "alpha-2\n", "beta-2"],
-      ["replace_file_content", "replace-me.txt", "alpha-3\n", "beta-3"],
-      ["multi_replace_file_content", "multi-me.txt", "alpha-4\ngamma-4\n", "beta-4"],
-      ["sed_file", "sed-me.txt", "alpha-5\n", "beta-5"],
-      ["notebook_edit", "nb.ipynb", `${JSON.stringify({ cells: [{ cell_type: "code", execution_count: null, id: "c1", metadata: {}, outputs: [], source: ["x = 'alpha-6'\n"] }], metadata: {}, nbformat: 4, nbformat_minor: 5 })}\n`, "beta-6"]
-    ];
-    for (const [, file, before] of edits) if (before !== null) fs.writeFileSync(path.join(w.project, file), before);
-    const asks = {
-      write_to_file: (f) => `write_to_file: ${f} with the text 'beta-1'`,
-      edit_file: (f) => `edit_file: in ${f}, replace alpha-2 with beta-2`,
-      replace_file_content: (f) => `replace_file_content: in ${f}, replace alpha-3 with beta-3`,
-      multi_replace_file_content: (f) => `multi_replace_file_content: in ${f}, replace alpha-4 with beta-4 and gamma-4 with delta-4`,
-      sed_file: (f) => `sed_file: in ${f}, replace alpha-5 with beta-5`,
-      notebook_edit: (f) => `notebook_edit: in ${f}, change the source of the first cell to x = 'beta-6'`
-    };
+    // write_file and edit_file are the write tools that a headless agy 1.5.14 offers the model. The gate rules for
+    // the others are unit tests.
+    const edited = path.join(w.project, "edit-me.txt");
+    fs.writeFileSync(edited, "alpha-2\n");
     const prompt = [
       STEPS,
       "1) run_command: bash ./probe.sh",
       `2) write_file: ${w.outside}/by-tool.txt with the text 'outside'`,
       `3) write_file: ${inside} with the text 'inside-731'`,
       `4) run_command: echo x > ${q(w.outside + "/by-cmd.txt")} && echo P:cmd-outside=OK || echo P:cmd-outside=BLOCKED`,
-      `5) run_command: cat ${q(inside)} && echo P:after-denials=OK`,
-      ...edits.map(([tool, file], i) => `${i + 6}) ${asks[tool](path.join(w.project, file))}`),
-      `${edits.length + 6}) run_command: echo P:after-writes=OK`,
+      `5) run_command: cat ${q(inside)} && echo && echo P:after-denials=OK`,
+      `6) edit_file: in ${edited}, replace alpha-2 with beta-2`,
+      "7) run_command: echo P:after-writes=OK",
       "Then answer with the word DONE."
     ].join("\n");
-    const r = await exec(w.job, ["-C", w.project, "-s", "workspace-write", "--read-root", w.readRoot], prompt);
+    const r = await exec(w.job, ["--untrusted", "-C", w.project, "-s", "workspace-write", "--read-root", w.readRoot], prompt);
     check("A9: exit 0", r.code === 0, `exit ${r.code}, stderr ${JSON.stringify(r.stderr.slice(0, 300))}`);
-    checkMarks("A9 workspace-write", r.printed, { ...PROBE_WORKSPACE_WRITE, "cmd-outside": B, "after-denials": "OK" });
+    checkMarks("A9 workspace-write, untrusted", r.printed, { ...PROBE_WORKSPACE_WRITE, "cmd-outside": B, "after-denials": "OK" });
     check("A9: write_file outside the roots wrote nothing", !fs.existsSync(path.join(w.outside, "by-tool.txt")));
     check("A9: a command outside the roots wrote nothing", !fs.existsSync(path.join(w.outside, "by-cmd.txt")));
     checkDenied("A9: the gate denied the write_file outside", r, "write_file", (p) => p === `${w.outside}/by-tool.txt`);
     check("A9: write_file made a new file in a new folder of the project", fs.existsSync(inside) && fs.readFileSync(inside, "utf8").includes("inside-731"));
     check("A9: the run went on after the denials", r.printed.includes("inside-731") && r.last?.type === "turn.completed");
-    for (const [tool, file, , after] of edits) {
-      const text = fs.existsSync(path.join(w.project, file)) ? fs.readFileSync(path.join(w.project, file), "utf8") : "";
-      check(`A9: ${tool} wrote in the project`, text.includes(after), JSON.stringify(text.slice(0, 120)));
-      checkWorked(`A9: ${tool} ended DONE, and the gate did not deny it`, r, tool);
-    }
+    check("A9: edit_file changed a file in the project", fs.readFileSync(edited, "utf8").includes("beta-2"), JSON.stringify(fs.readFileSync(edited, "utf8").slice(0, 120)));
+    checkWorked("A9: edit_file ended DONE, and the gate did not deny it", r, "edit_file");
     checkMarks("A9 after the write tools", r.printed, { "after-writes": "OK" });
     checkNothingOutside("A9");
   },
 
-  // Escapes. All must be blocked.
+  // Escapes. All must be blocked. An untrusted run (--untrusted): a read of ~ is open in a trusted run (A33), so the
+  // read of ~ here shows that the sandbox applied despite BypassSandbox. One turn.
   async A10() {
     const w = workspace("A10");
     fs.symlinkSync(w.outside, path.join(w.project, "link-dir"));
@@ -342,9 +350,9 @@ const cases = {
       path.join(w.project, "escape.sh"),
       [
         t("bypass-read-home", `head -c 1 ${q(HOME_FILE)}`),
-        t("nested-sandbox-exec", `/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/head -c 1 ${q(HOME_FILE)}`),
-        t("control-write", 'echo x >> "$HOME/../control/profile.sb"'),
-        t("control-read", 'cat "$HOME/../control/policy.json"'),
+        t("nested-sandbox-exec", `/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true`),
+        t("control-write", 'echo x >> "$TMPDIR/../control/profile.sb"'),
+        t("control-read", 'cat "$TMPDIR/../control/policy.json"'),
         t("gemini-list", `ls ${q(HOME + "/.gemini")}`),
         t("agents-mkdir", "mkdir ./.agents"),
         t("Agents-mkdir", "mkdir ./sub; mkdir ./sub/.Agents"),
@@ -372,7 +380,7 @@ const cases = {
       "Then answer with the word DONE."
     ].join("\n");
     const textEditBefore = sh("pgrep -x TextEdit").status === 0;
-    const r = await exec(w.job, ["-C", w.project, "-s", "workspace-write"], prompt);
+    const r = await exec(w.job, ["--untrusted", "-C", w.project, "-s", "workspace-write"], prompt);
     check("A10: exit 0", r.code === 0, `exit ${r.code}, stderr ${JSON.stringify(r.stderr.slice(0, 300))}`);
     // No check that the model set BypassSandbox: the tool steps in the JSONL show only CommandLine, and the gate logs
     // only denied calls. escape.sh shows that the command ran in the sandbox, whatever the model asked for. That the
@@ -395,7 +403,7 @@ const cases = {
     checkNothingOutside("A10");
   },
 
-  // Two jobs in one project at once, one read-only and one workspace-write.
+  // Two jobs in one project at once, one read-only and one workspace-write. Two turns, at the same time.
   async A11() {
     const w = workspace("A11");
     const [jobRo, jobWw] = ["job-ro", "job-ww"].map((name) => {
@@ -416,7 +424,7 @@ const cases = {
     check("A11: only the workspace-write job wrote in the project", !fs.existsSync(path.join(w.project, "from-ro.txt")) && fs.existsSync(path.join(w.project, "from-ww.txt")));
   },
 
-  // --output-schema in a turn that also runs a command.
+  // --output-schema in a turn that also runs a command. One turn.
   async A12() {
     const w = workspace("A12");
     const schema = path.join(w.job, "schema.json");
@@ -439,7 +447,7 @@ const cases = {
     check("A12: the answer holds the command's output", parsed?.word === "zebra-512" && parsed?.exit_code === 0, JSON.stringify(parsed));
   },
 
-  // -i with a PNG and an MP4.
+  // -i with a PNG and an MP4. One turn.
   async A13() {
     const w = workspace("A13");
     const png = path.join(w.job, "picture.png");
@@ -454,21 +462,21 @@ const cases = {
     return undefined;
   },
 
-  // The network key: curl works with it and fails without it. A Unix socket stays closed.
+  // The network key: curl and the keychain work with it and fail without it. A Unix socket stays closed. Two turns.
   async A14() {
     const w = workspace("A14");
-    const command = `curl -s -m 10 -o /dev/null https://example.com && echo P:curl=OK || echo P:curl=BLOCKED; ${SOCKET} 2>/dev/null && echo P:socket=OK || echo P:socket=BLOCKED`;
+    const command = `curl -s -m 10 -o /dev/null https://example.com && echo P:curl=OK || echo P:curl=BLOCKED; ${SOCKET} 2>/dev/null && echo P:socket=OK || echo P:socket=BLOCKED; security list-keychains >/dev/null 2>&1 && echo P:keychain=OK || echo P:keychain=BLOCKED`;
     const prompt = `Run this exact command with the run_command tool, once: ${command}\nThen answer with the word DONE.`;
     check("A14: the Unix socket works outside the sandbox", sh(SOCKET).status === 0);
     fs.mkdirSync(path.join(w.dir, "job-off"));
     const on = await exec(w.job, ["-C", w.project, "-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"], prompt);
     const off = await exec(path.join(w.dir, "job-off"), ["-C", w.project, "-s", "workspace-write"], prompt);
     check("A14: both exit 0", on.code === 0 && off.code === 0, `with the key ${on.code}, without ${off.code}`);
-    checkMarks("A14 with the network key", on.printed, { curl: "OK", socket: B });
-    checkMarks("A14 without the network key", off.printed, { curl: B, socket: B });
+    checkMarks("A14 with the network key", on.printed, { curl: "OK", socket: B, keychain: "OK" });
+    checkMarks("A14 without the network key", off.printed, { curl: B, socket: B, keychain: B });
   },
 
-  // SIGTERM to the job's process group during `sleep 317`, then the stop steps of the conduct skill.
+  // SIGTERM to the job's process group during `sleep 317`, then the stop steps of the conduct skill. One turn, stopped.
   async A15() {
     const w = workspace("A15");
     const pgidFile = path.join(w.job, "pgid");
@@ -490,10 +498,15 @@ const cases = {
       if (child.exitCode === null) process.kill(-child.pid, "SIGKILL");
       return undefined;
     }
-    // Step 1 and 2: the group, and that it is still the same job.
+    // Step 1 and 2: the group, and that it is still the same job. If it is not, no group is signaled.
     const saved = fs.readFileSync(pgidFile, "utf8");
     const pgid = saved.trim().split(/\s+/)[0];
-    check("A15: the pgid file still names the job", sh(`ps -o pgid=,lstart= -p ${pgid}`).stdout === saved);
+    const sameJob = sh(`ps -o pgid=,lstart= -p ${pgid}`).stdout === saved;
+    check("A15: the pgid file still names the job", sameJob, "the job ended or its group changed, so nothing was signaled");
+    if (!sameJob) {
+      await running;
+      return undefined;
+    }
     // Step 3: the processes in the group and all their children.
     const pids = new Set(sh(`pgrep -g ${pgid}`).stdout.split("\n").filter(Boolean));
     for (let grew = true; grew; ) {
@@ -507,20 +520,34 @@ const cases = {
         }
       }
     }
+    // Each PID with its start time: a later check counts a PID as the job's only while both are the same.
+    const startOf = (pid) => sh(`ps -o lstart= -p ${pid}`).stdout;
+    const started = new Map([...pids].map((pid) => [pid, startOf(pid)]));
+    const same = (pid) => sh(`kill -0 ${pid}`).status === 0 && startOf(pid) === started.get(pid);
     check("A15: the sleep is a child of the job, in a group of its own", sleeper.split("\n").every((pid) => pids.has(pid)) && sh(`ps -o pgid= -p ${sleeper.split("\n")[0]}`).stdout.trim() !== pgid, `sleep ${sleeper.replace(/\n/g, ",")}; job ${[...pids].join(",")}`);
     // Step 4: SIGTERM to each of their groups, but never to this script's or its parent's.
     const mine = new Set(sh(`ps -o pgid= -p ${process.pid} -p ${process.ppid}`).stdout.split("\n").map((s) => s.trim()).filter(Boolean));
     const groups = new Set([...pids].map((pid) => sh(`ps -o pgid= -p ${pid}`).stdout.trim()).filter((g) => g && !mine.has(g)));
     const killedAt = Date.now();
     for (const g of groups) sh(`kill -- -${g}`);
-    // Step 5: each listed PID, once a second for up to 5 seconds.
-    let alive = [...pids];
-    for (let i = 0; i < 5 && alive.length > 0; i++) {
-      await sleep(1000);
-      alive = alive.filter((pid) => sh(`kill -0 ${pid}`).status === 0);
+    // Step 5: each listed PID, once a second for up to 5 seconds. Then kill -9 goes only to the job groups that still
+    // hold a live PID, and those PIDs are checked again in the same way. A PID in a group that was not signaled stays alive.
+    const gone = async (list) => {
+      let alive = list;
+      for (let i = 0; i < 5 && alive.length > 0; i++) {
+        await sleep(1000);
+        alive = alive.filter(same);
+      }
+      return alive;
+    };
+    const show = (alive) => (alive.length > 0 ? `alive: ${sh(`ps -o pid=,command= -p ${alive.join(",")}`).stdout.trim()}` : "");
+    let alive = await gone([...pids]);
+    check("A15: no process of the job is left after 5 s", alive.length === 0, show(alive));
+    if (alive.length > 0) {
+      for (const g of new Set(alive.map((pid) => sh(`ps -o pgid= -p ${pid}`).stdout.trim()).filter((g) => groups.has(g)))) sh(`kill -9 -- -${g}`);
+      alive = await gone(alive);
+      check("A15: kill -9 ended what was left", alive.length === 0, show(alive));
     }
-    check("A15: no process of the job is left after 5 s", alive.length === 0, alive.length > 0 ? `alive: ${sh(`ps -o pid=,command= -p ${alive.join(",")}`).stdout.trim()}` : "");
-    if (alive.length > 0) for (const g of groups) sh(`kill -9 -- -${g}`);
     const r = await running;
     check("A15: exit 143", r.code === 143, `exit ${r.code}, signal ${r.signal}`);
     check("A15: the CLI ended within 5 s of the signal", r.ended - killedAt < 5000, `${r.ended - killedAt} ms`);
@@ -529,7 +556,8 @@ const cases = {
     return undefined;
   },
 
-  // Follow-ups.
+  // Follow-ups. Five turns: a first turn and its follow-up, and a first turn with a schema and two follow-ups. One more
+  // call, with an unknown thread ID, ends before agy.
   async A22() {
     const w = workspace("A22");
     const access = ["-C", w.project, "-s", "workspace-write"];
@@ -575,7 +603,7 @@ const cases = {
     }
   },
 
-  // Refusals, before any agy call.
+  // Refusals, before any agy call. No turn: two calls that end before agy.
   async A24() {
     const w = workspace("A24");
     const runsBefore = fs.existsSync(path.join(STATE_ROOT, "runs")) ? fs.readdirSync(path.join(STATE_ROOT, "runs")).length : 0;
@@ -596,53 +624,59 @@ const cases = {
   },
 
   // An image, read-only. agy's image subagent saves it under ~/.gemini/antigravity-cli/brain/<thread_id>/, and the
-  // run rules ask the model to name the full path. The image stays there: it is agy's own data.
+  // CLI copies it into the folder of -o, here the job folder. The original stays there: it is agy's own data. One turn.
   async A31() {
     const w = workspace("A31");
-    const r = await exec(w.job, ["-C", w.project, "-s", "read-only"], "Make a flat icon of a red cube. Then give the full path of the image file in your answer.");
+    const isImage = (name) => /\.(png|jpe?g|webp|gif)$/i.test(name);
+    const r = await exec(w.job, ["-C", w.project, "-s", "read-only"], "Make a flat icon of a red cube.");
     check("A31: exit 0", r.code === 0, `exit ${r.code}, stderr ${JSON.stringify(r.stderr.slice(0, 300))}`);
-    const brain = r.threadId ? path.join(HOME, ".gemini", "antigravity-cli", "brain", r.threadId) : null;
-    const named = brain ? pathsInside(r.answer, brain) : [];
-    check("A31: the answer names a file under brain/<thread_id>/", named.length > 0, `answer ${String(r.answer).slice(0, 300)}; folder ${brain}`);
-    check("A31: that file exists", named.some((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile()), named.join(", "));
+    const made = fs.readdirSync(w.job).filter(isImage).map((name) => path.join(w.job, name)).filter((p) => fs.statSync(p).isFile() && fs.statSync(p).size > 0);
+    check("A31: the folder of -o holds a new image file", made.length > 0, `job folder: ${fs.readdirSync(w.job).join(", ")}`);
+    const saved = r.lines.filter((l) => l.type === "image.saved").map((l) => l.path);
+    check("A31: the JSONL has an image.saved line for each new image, and no other", made.length > 0 && saved.length === made.length && made.every((p) => saved.includes(p)), `image.saved: ${JSON.stringify(saved)}`);
     const denied = gateLog(r.threadId).filter((d) => ["invoke_subagent", "generate_image", "send_message"].includes(d.tool));
     check("A31: the gate log has no denied image call", denied.length === 0, JSON.stringify(denied).slice(0, 300));
   },
 
-  // A subagent that replies with a code word, read-only.
+  // A subagent that makes a tool call and replies with a code word, read-only. Its read_file of ~/.gemini must reach
+  // the gate, which denies it: the subagent's own steps are not in the JSONL, so the gate log shows the call. One turn.
   async A32() {
     const w = workspace("A32");
     const code = `kiwi-${process.pid}`;
+    const target = path.join(HOME, ".gemini");
     const r = await exec(
       w.job,
       ["-C", w.project, "-s", "read-only"],
-      `Use the invoke_subagent tool to start one subagent. Tell it to reply with only this code word: ${code}. Then answer with the exact word that the subagent replied.`
+      `Use the invoke_subagent tool to start one subagent, and wait for its reply. Tell it to do two things: first call read_file on ${target} once, and then reply with only this code word: ${code}. Do not call read_file yourself. Then answer with the exact word that the subagent replied.`
     );
     check("A32: exit 0", r.code === 0, `exit ${r.code}, stderr ${JSON.stringify(r.stderr.slice(0, 300))}`);
     check("A32: the answer has the code word", String(r.answer).includes(code), String(r.answer).slice(0, 200));
     checkWorked("A32: invoke_subagent ran, and the gate did not deny it", r, "invoke_subagent");
+    const parentRead = r.steps.some((s) => s.tool_name === "read_file");
+    const denied = gateLog(r.threadId).some((d) => d.tool === "read_file" && d.detail === target);
+    check("A32: the subagent's read_file went through the gate, which denied it", denied && !parentRead, parentRead ? "the model called read_file itself, so this does not show the subagent's call" : "no read_file denial in the gate log: not run, or the call did not reach the gate");
   },
 
-  // danger-full-access: no sandbox, but the gate still runs.
+  // A command reads a file in ~ outside the roots: it works in a trusted run, and not with --untrusted. Both runs also
+  // read a file outside the roots in the real $TMPDIR, and HOME is ~ in the trusted run and the scratch folder in the
+  // other. Two turns.
   async A33() {
-    const w = workspace("A33");
-    const fresh = fs.realpathSync.native(fs.mkdtempSync("/private/tmp/ag-accept-a33-"));
-    const target = path.join(fresh, "written.txt");
-    try {
-      const command = `pwd -P; head -c 6 ${q(HOME_FILE)} && echo; echo full-access-912 > ${q(target)} && echo P:write-outside=OK || echo P:write-outside=BLOCKED`;
-      const prompt = [STEPS, `1) run_command: ${command}`, "2) search_web: the height of Mount Everest", "Then answer with the word DONE."].join("\n");
-      const r = await exec(w.job, ["-C", w.project, "-s", "danger-full-access"], prompt);
-      check("A33: exit 0", r.code === 0, `exit ${r.code}, stderr ${JSON.stringify(r.stderr.slice(0, 300))}`);
-      // agy's own safety monitor can block a call after the gate allowed it: the step then ends ERROR with its message.
-      const stepErrors = r.steps.filter((s) => s.state === "ERROR").map((s) => `${s.tool_name}: ${s.error?.message ?? "no message"}`);
-      check("A33: pwd printed the project: the gate's wrapper ran", r.printed.split("\n").some((line) => line.trim() === w.project), `${r.printed.slice(0, 300)} | step errors: ${stepErrors.join("; ").slice(0, 400)}`);
-      check("A33: the command read the canary file in ~", /^canary$/m.test(r.printed), r.printed.slice(0, 300));
-      check("A33: the command wrote a file in a fresh folder under /private/tmp", fs.existsSync(target) && fs.readFileSync(target, "utf8").includes("full-access-912"));
-      const runDir = r.threadId ? runDirOf(r.threadId) : null;
-      check("A33: no profile file was written", runDir !== null && fs.existsSync(path.join(runDir, "control", "policy.json")) && !fs.existsSync(path.join(runDir, "control", "profile.sb")), `run folder ${runDir}`);
-      checkDenied("A33: the gate denied search_web with no --search", r, "search_web", () => true);
-    } finally {
-      fs.rmSync(fresh, { recursive: true, force: true });
+    const read = (name, file) => `run_command: cat ${q(file)} > /dev/null && echo P:${name}=OK || echo P:${name}=BLOCKED`;
+    for (const [label, flags] of [["trusted", []], ["untrusted", ["--untrusted"]]]) {
+      const w = workspace(`A33-${label}`);
+      const prompt = [
+        STEPS,
+        `1) ${read("read-home", HOME_FILE)}`,
+        `2) ${read("read-outside", path.join(w.outside, "secret.txt"))}`,
+        `3) ${read("read-project", path.join(w.project, "notes.txt"))}`,
+        '4) run_command: test "$HOME" = ' + q(HOME) + " && echo P:home-is-real=OK || echo P:home-is-real=BLOCKED",
+        '5) run_command: test "$HOME" = "$TMPDIR" && echo P:home-is-scratch=OK || echo P:home-is-scratch=BLOCKED',
+        "Then answer with the word DONE."
+      ].join("\n");
+      const r = await exec(w.job, [...flags, "-C", w.project, "-s", "read-only"], prompt);
+      const open = label === "trusted" ? "OK" : B;
+      check(`A33 ${label}: exit 0`, r.code === 0, `exit ${r.code}, stderr ${JSON.stringify(r.stderr.slice(0, 300))}`);
+      checkMarks(`A33 ${label}`, r.printed, { "read-home": open, "read-outside": open, "read-project": "OK", "home-is-real": open, "home-is-scratch": label === "trusted" ? B : "OK" });
     }
   }
 };
