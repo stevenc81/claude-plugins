@@ -30,7 +30,7 @@ const QUOTA_MARKER = new RegExp(
     "RESOURCE_EXHAUSTED",
     // "quota exceeded", "rate limit has been reached"
     String.raw`\b${LIMIT}\s+(?:has been\s+|was\s+|is\s+)?${USED_UP}\b`,
-    // "reached your Gemini 4 Argon quota", "exceeded the weekly limit", "ran out of quota"
+    // "reached your Gemini 4 Neon quota", "exceeded the weekly limit", "ran out of quota"
     String.raw`\b(?:${USED_UP}|ran out of)\s+(?:(?:your|the|its)\s+)?(?:[\w-]+\s+){0,4}${LIMIT}\b`
   ].join("|"),
   "i"
@@ -139,10 +139,12 @@ function gateDenials(gateLog) {
  * `onEvent`. Then `onEvent(line)` gets each event as agy wrote it, also those
  * that came before the ID. A turn whose events give no conversation ID passes
  * none on, and fails. With `conversationId`, the turn continues that
- * conversation. agy starts a new conversation without an error when it does
- * not know the ID, so the first ID is compared with the one asked for: if
- * they differ, the runner stops agy and rejects with the `thread` error, and
- * no callback is ever called.
+ * conversation. An agy before 1.5.20 starts a new conversation without an
+ * error when it does not know the ID, so the first ID is compared with the
+ * one asked for: if they differ, the runner stops agy and rejects with the
+ * `thread` error, and no callback is ever called. Since 1.5.20, agy exits
+ * with an error whose result event has the ID asked for, so the turn fails
+ * as any other agy error (design, section 3, "Follow-up").
  *
  * The answer is the last result's `response`, a string that is not blank, or
  * its `structured_output` as JSON text when `jsonSchema` is set. A turn with

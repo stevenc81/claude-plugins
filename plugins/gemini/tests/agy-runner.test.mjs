@@ -314,6 +314,23 @@ test("nonzero exit throws AgyConnectionError with stderr in the message", async 
   );
 });
 
+test("agy 1.5.20's error for an unknown conversation appears once, with no sign-in advice", async () => {
+  // What agy 1.5.20 wrote for an unknown --conversation ID, with exit 1.
+  const error = 'conversation "c-1" not found';
+  const { proc } = makeFakeProc({
+    stdoutChunks: [`${JSON.stringify({ event: "result", result: { conversation_id: "c-1", status: "ERROR", response: "", error, num_turns: 0 } })}\n`],
+    stderrChunks: [`error: ${error}\n`],
+    exitCode: 1
+  });
+  await assert.rejects(
+    () => runReview({ prompt: "x", spawnFn: () => proc }),
+    (err) =>
+      err instanceof AgyConnectionError &&
+      err.message === `agy failed (1): error: ${error}` &&
+      !/signed in/.test(err.suggestion)
+  );
+});
+
 test("nonzero exit with auth-shaped stderr throws AgyAuthError", async () => {
   const { proc } = makeFakeProc({
     stderrChunks: ["fatal: not signed in\n"],
@@ -383,19 +400,19 @@ test("AGY_ERROR with RESOURCE_EXHAUSTED throws AgyQuotaError naming the model", 
     exitCode: 3
   });
   await assert.rejects(
-    () => runReview({ prompt: "x", model: "gemini-4-argon-high", spawnFn: () => proc }),
+    () => runReview({ prompt: "x", model: "gemini-4-neon-high", spawnFn: () => proc }),
     (err) =>
       err instanceof AgyQuotaError &&
-      /gemini-4-argon-high/.test(err.message) &&
+      /gemini-4-neon-high/.test(err.message) &&
       /agy -p \/usage/.test(err.suggestion)
   );
 });
 
 test("a quota message that says 'sign in' is a quota error, not a sign-in error", async () => {
-  const text = "You have reached your Gemini 4 Argon quota. Sign in with an Ultra plan for more.";
+  const text = "You have reached your Gemini 4 Neon quota. Sign in with an Ultra plan for more.";
   const { proc } = makeFakeProc({ stdoutChunks: [agyStream({ status: "ERROR", error: text })], stderrChunks: [text], exitCode: 1 });
   await assert.rejects(
-    () => runReview({ prompt: "x", model: "gemini-4-argon-high", spawnFn: () => proc }),
+    () => runReview({ prompt: "x", model: "gemini-4-neon-high", spawnFn: () => proc }),
     AgyQuotaError
   );
 });
@@ -417,7 +434,7 @@ test("AGY_ERROR with code 429 throws AgyQuotaError", async () => {
 });
 
 for (const text of [
-  "Individual quota reached for Gemini 4 Argon.",
+  "Individual quota reached for Gemini 4 Neon.",
   "You have exceeded your weekly limit.",
   "Rate limit exceeded, retry later.",
   "Your quota has been exhausted.",
@@ -765,10 +782,10 @@ test("a part that does not come back as a plain success stops the run: nothing m
 test("an error result in the middle of the parts keeps its quota classification", async () => {
   const session = makeSessionProc([
     okReply(),
-    { conversation_id: "c-1", status: "ERROR", response: "", error: "Individual quota reached for Gemini 4 Argon." }
+    { conversation_id: "c-1", status: "ERROR", response: "", error: "Individual quota reached for Gemini 4 Neon." }
   ]);
   await assert.rejects(
-    () => runReview({ prompt: "q", parts: ["p1", "p2", "p3"], model: "gemini-4-argon-low", spawnFn: () => session.proc }),
+    () => runReview({ prompt: "q", parts: ["p1", "p2", "p3"], model: "gemini-4-neon-low", spawnFn: () => session.proc }),
     AgyQuotaError
   );
   assert.deepEqual(session.received, ["p1", "p2"]);
@@ -776,10 +793,10 @@ test("an error result in the middle of the parts keeps its quota classification"
 
 test("a final result with status ERROR fails on exit 0 and keeps its quota classification", async () => {
   const { proc } = makeFakeProc({
-    stdoutChunks: [agyStream({ status: "ERROR", response: "", error: "Individual quota reached for Gemini 4 Argon." })],
+    stdoutChunks: [agyStream({ status: "ERROR", response: "", error: "Individual quota reached for Gemini 4 Neon." })],
     exitCode: 0
   });
-  await assert.rejects(() => runReview({ prompt: "x", model: "gemini-4-argon-low", spawnFn: () => proc }), AgyQuotaError);
+  await assert.rejects(() => runReview({ prompt: "x", model: "gemini-4-neon-low", spawnFn: () => proc }), AgyQuotaError);
 });
 
 test("a timeout before any answer text is an AgyTimeoutError; a turn with status ERROR fails also when it timed out", async () => {
@@ -823,11 +840,11 @@ test("an unclassified error keeps the result's error next to stderr", async () =
 
 test("a quota error in the result is a quota error also when stderr holds an unrelated warning", async () => {
   const { proc } = makeFakeProc({
-    stdoutChunks: [agyStream({ status: "ERROR", response: "", error: "Individual quota reached for Gemini 4 Argon." })],
+    stdoutChunks: [agyStream({ status: "ERROR", response: "", error: "Individual quota reached for Gemini 4 Neon." })],
     stderrChunks: ["warning: could not refresh the credential cache\n"],
     exitCode: 0
   });
-  await assert.rejects(() => runReview({ prompt: "x", model: "gemini-4-argon-low", spawnFn: () => proc }), AgyQuotaError);
+  await assert.rejects(() => runReview({ prompt: "x", model: "gemini-4-neon-low", spawnFn: () => proc }), AgyQuotaError);
 });
 
 test("agy that closes after the parts without answering the prompt is an error", async () => {
@@ -930,7 +947,7 @@ test("with a schema, the parts go in a session without it, and the prompt goes w
   assert.equal(result.conversationId, "c-5");
 });
 
-test("with a schema, a part that is not taken in stops the run before the prompt, and so does a lost conversation", async () => {
+test("with a schema, a part that is not taken in stops the run before the prompt", async () => {
   const bad = makeSessionProc([okReply(), okReply({ response: "I lost part 1." })]);
   let spawns = 0;
   await assert.rejects(
@@ -938,14 +955,6 @@ test("with a schema, a part that is not taken in stops the run before the prompt
     (err) => err instanceof AgyConnectionError && /Part 2 of 2 /.test(err.message)
   );
   assert.equal(spawns, 1, "the prompt is not sent");
-  // agy answers in a new conversation when it cannot continue the old one.
-  const ingest = makeSessionProc([okReply(), okReply()]);
-  const elsewhere = makeSessionProc([okReply({ conversation_id: "c-new", structured_output: {} })]);
-  let n = 0;
-  await assert.rejects(
-    () => runReview({ prompt: "q", parts: ["p1", "p2"], jsonSchema: "/tmp/s.json", spawnFn: () => (n++ === 0 ? ingest.proc : elsewhere.proc) }),
-    (err) => err instanceof AgyConnectionError && /c-new/.test(err.message) && /c-1/.test(err.message)
-  );
   // A compaction in the answer turn means Gemini no longer has the whole input.
   const ingest2 = makeSessionProc([okReply(), okReply()]);
   const compacts = makeSessionProc([okReply({ structured_output: {} })], { compactAt: 1 });

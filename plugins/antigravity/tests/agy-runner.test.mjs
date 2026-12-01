@@ -95,7 +95,7 @@ test("the agy command line: the model, each root, the stream flags, the settings
   const result = await runTurn({
     prompt: "ping",
     cwd: "/state/runs/r1",
-    model: "gemini-4-argon-medium",
+    model: "gemini-4-hydrogen-medium",
     addDirs: ["/my proj", "/read root"],
     settings: { agentMode: "", permissions: { allow: ["command(/usr/bin/sandbox-exec)", "write_file(/my proj)"] } },
     spawnFn: (cmd, args, opts) => {
@@ -105,7 +105,7 @@ test("the agy command line: the model, each root, the stream flags, the settings
   });
   assert.equal(captured.cmd, "agy");
   assert.deepEqual(captured.args, [
-    "--model=gemini-4-argon-medium",
+    "--model=gemini-4-hydrogen-medium",
     "--add-dir=/my proj",
     "--add-dir=/read root",
     "--input-format=stream-json",
@@ -296,11 +296,11 @@ test("follow-up: when agy starts another conversation, the runner stops it and f
   assert.deepEqual(calls, [], "no thread.started and no event for the wrong conversation");
 });
 
-test("follow-up: the conversation ID is checked on the first event that has one, also when it is the last line", async () => {
-  const { proc } = makeFakeProc({ stdoutChunks: ['{"event":"status"}\n', resultEvent({ response: "x" }, "c-OTHER")] });
-  const calls = [];
-  await assert.rejects(run(proc, { conversationId: "c-1", onThread: () => calls.push("thread"), onEvent: () => calls.push("event") }), failsWith("thread"));
-  assert.deepEqual(calls, []);
+test("follow-up: agy 1.5.20 reports a conversation that it does not know with the ID asked for, so the turn fails with `agy_error` and agy's own message", async () => {
+  // What agy 1.5.20 wrote for an unknown --conversation ID, with exit 1.
+  const error = 'conversation "c-1" not found';
+  const { proc } = makeFakeProc({ stdoutChunks: [`${JSON.stringify({ event: "result", result: { conversation_id: "c-1", status: "ERROR", response: "", error, num_turns: 0 } })}\n`], stderrChunks: [`error: ${error}\n`], exitCode: 1 });
+  await assert.rejects(run(proc, { conversationId: "c-1" }), (err) => failsWith("agy_error", /agy failed \(1\): error: conversation "c-1" not found/)(err) && err.exitCode === 1);
 });
 
 // ---- Answers ----

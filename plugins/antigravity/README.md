@@ -7,7 +7,7 @@ The plugin has one command, `antigravity exec`, and no slash commands, skills, a
 ## Requirements
 
 - **macOS.** Tested on macOS 27.2.
-- **Antigravity CLI** (`agy`), installed as [Google's guide](https://antigravity.google/docs/getting-started?tab=cli) says, and signed in: run `agy -p hello` once in a terminal. Tested on `agy` 1.5.14 and 1.5.16.
+- **Antigravity CLI** (`agy`), installed as [Google's guide](https://antigravity.google/docs/getting-started?tab=cli) says, and signed in: run `agy -p hello` once in a terminal. The tested version is in [docs/design.md](docs/design.md).
 - **Node.js 20 or later.** The tests ran on Node 26.13. Node 20 and 22 are not checked.
 - **Claude Code**, not claude.ai or Cowork: they do not install a plugin that has a `bin/` folder.
 

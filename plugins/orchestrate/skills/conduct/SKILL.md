@@ -20,7 +20,7 @@ If the user's answer would change the work and you cannot find it yourself, ask 
    - Keep each cell to one or two short sentences, except Shared context. Write the whole shared context block in its cell on one line.
    - Next model follows "Results and retries" rule 4. Write "none" in Next model or Waits for when there is none.
    - A plan in your reasoning does not count. Start no teammate until the user approves the plan.
-3. Paste the shared context block from the plan, word for word, into each prompt that needs it. Do not point teammates to a context file: teammates can change files in `<temp>`. For Gemini, a private document, or text from one, never goes in a fact check: web search can carry it out. On the ask route, it goes in `--file` or `--dir` of `/gemini:ask`, never in the prompt (gemini plugin README, "The tool gate"). On the exec route, it may go in the prompt of a job without `--search` and without the network key: risk 13 of the antigravity plugin's `docs/design.md` lists the ways that such a job can still send data out.
+3. Paste the shared context block from the plan, word for word, into each prompt that needs it. Do not point teammates to a context file: teammates can change files in `<temp>`. A private document, or text from one, never goes in a job with web search: web search can carry it out. One exception: on the Gemini ask route, it goes in `--file` or `--dir` of `/gemini:ask`, never in the prompt. Such an ask cannot open web pages, and its searches go to Google, which already gets the files (gemini plugin README, "The tool gate"). On the exec route, it may go in the prompt of a job without `--search` and without the network key: risk 13 of the antigravity plugin's `docs/design.md` lists the ways that such a job can still send data out.
 4. Before you start a teammate, create the watchdog in "Watchdog" if none runs. Then start the teammates, with the brief in "Teammate prompts". Start every job that waits for nothing in one message. Start each other job when the jobs it waits for are done. Give jobs that run at the same time different paths to write.
 
 ## Standing rules
@@ -33,36 +33,35 @@ If the user's answer would change the work and you cannot find it yourself, ask 
 
 1. Find the row that matches the job. Use the first choice, at the effort in the table.
 2. Pick another model from the table, or another effort, when the job needs it. Examples: the job mixes two rows, or a teammate already holds the context. Write the reason in the plan.
-3. For an independent check or a critic, use the first model in the check's own row (such as "Code review") whose vendor differs from the vendor that did the work.
+3. For an independent check or a critic, use the first model in the check's own row (such as "Debugging, root cause, code review") whose vendor differs from the vendor that did the work.
 4. Split the work by strength, not evenly.
 5. If no row fits, use the nearest row.
-6. A row that says "no clear winner", or "No source" without naming another row, names the model whose tools fit the usual job. If the job needs other tools, pick by tools. Claude teammates have the Claude Code tools, but a specialist has no MCP tools. Codex reads any file and runs code. Gemini searches the web and reads the files and folders you pass to it, but its own tools cannot open web pages (gemini plugin README, "`/gemini:ask`"). On the ask route, Gemini runs no code or commands. On the exec route, Gemini runs code and commands in a sandbox, and with the network key a command can open web pages (antigravity plugin `docs/design.md`, section 5, "What a command can do").
+6. A row that says "no clear winner" or "No source" names the model whose tools fit the usual job. If the job needs other tools, pick by tools. Claude teammates have the Claude Code tools, but a specialist has no MCP tools. Codex reads any file and runs code. Gemini searches the web and reads the files and folders you pass to it, but its own tools cannot open web pages (gemini plugin README, "`/gemini:ask`"). On the ask route, Gemini runs no code or commands. On the exec route, Gemini runs code and commands in a sandbox, and with the network key a command can open web pages (antigravity plugin `docs/design.md`, section 5, "What a command can do").
 7. If a job fails, follow "Results and retries".
 
 The table uses only the sources in `evidence.md`, "Sources used". A primary source decides a row. Secondary sources decide a row only when it has no primary source. They also rank a model that the row's deciding board does not list. Confidence:
 
-- High: a primary source puts the first choice ahead, and the intervals do not overlap.
-- Medium: a primary source, but the top models tie.
+- High: a primary source puts the first choice ahead of the second choice, and the intervals do not overlap.
+- Medium: a primary source, but the top models tie, or the source does not list the second choice.
 - Low: secondary sources only.
-- No source: no source passed the tests. The row follows the row that it names, or else the tools (rule 6).
+- No source: no source passed the tests. The row follows the tools (rule 6).
 
-In a tie, the first choice has the best score. If the row's boards disagree on the best score, the board that measures the job most directly decides, and "Why each choice" in `evidence.md` names it. If no board is closer to the job than the others, the row says "no clear winner".
+In a tie, the first choice has the best score. If the row's boards disagree on the best score, the board that measures the job most directly decides, and "Why each choice" in `evidence.md` names it. If no board is closer to the job than the others, the row says "no clear winner". Exception: if one model is in the top tie on every board of the row, it is first.
+
+The second choice is the best model of another vendor, so that a job can move on when one vendor's usage limit runs out. A row where no other vendor can do the job says "None".
 
 | Job | First choice | Second choice | Confidence |
 |---|---|---|---|
-| Hard coding, large refactor | Claude Fable 5.2, high | Codex gpt-6.2-astra, xhigh | Low |
-| Routine coding with a clear scope | Claude Sonnet 5.5, medium | Codex gpt-6.2-astra, medium | Low |
-| Shell, infra and deploy work | Claude Opus 5.5, xhigh | Codex gpt-6.1-terra, max | Low |
-| Debugging, root cause | Gemini 4 Neon, xhigh | Codex gpt-6.2-astra, max | Medium |
-| Code review | Gemini 4 Neon, xhigh | Codex gpt-6.2-astra, max | No source: use the Debugging row |
-| Front-end and web UI | Claude Fable 5.2, xhigh | Codex gpt-6.2-astra, max | Low |
+| Coding and refactoring | Claude Fable 5.2, high | Codex gpt-6.2-astra, xhigh | Low |
+| Shell, infra and deploy work | Claude Opus 5.5, max | Codex gpt-6.1-terra, max | Low |
+| Debugging, root cause, code review | Codex gpt-6.2-astra, max | Gemini 4 Neon, xhigh | Low. Code review: no source, so it follows Bug Hunt. |
+| Front-end and web UI | Claude Fable 5.2, xhigh | Gemini 4 Neon, xhigh | Low |
 | Math | Codex gpt-6.1-sol, max | Claude Opus 5.5, high | Medium |
-| Scientific or data research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.2-astra, xhigh | Medium |
-| Analysis, reports, documents | Claude Opus 5.5, high | Gemini 4 Neon, xhigh | Low: no clear winner |
-| Judgment, planning, critique | Claude Fable 5.2, high | Gemini 4 Neon, high | Low: no clear winner |
-| Fact check of claims | Codex gpt-6.1-sol, high, with `--search` | Claude Opus 5.5, high | No source: use the Web research row |
-| Web research across many sources | Codex gpt-6.1-sol, high, with `--search` | Claude Opus 5.5, high | Low |
-| Long documents or code over 100k tokens | Claude Opus 5.5, high | Gemini 4 Argon, high | No source |
+| Scientific or data research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.2-astra, high | Medium |
+| Analysis, reports, documents | Claude Sonnet 5.5, max | Gemini 4 Neon, xhigh | Low |
+| Judgment, planning, critique | Gemini 4 Neon, high | Claude Fable 5.2, max | Low |
+| Web research and fact check | Codex gpt-6.1-sol, max, with `--search` | Claude Opus 5.5, medium | Low |
+| Long documents or code over 100k tokens | Claude Opus 5.5, high | Codex gpt-6.1-sol, high | No source |
 | Video or audio input | Gemini 4 Hydrogen, medium. For long or dense video: high. | None | No source |
 | Bulk simple work: extraction, classification, short summaries | Claude Haiku 5.5, low. Use medium for several steps. | Gemini 4 Hydrogen, low. Use medium for several steps. | No source |
 | Speed-critical short answers | Claude Haiku 5.5, low | Gemini 4 Hydrogen, low | Low |
@@ -75,7 +74,7 @@ Use only the models in this section, each through its own vendor's tool (see "Ho
 
 ## Effort
 
-The table sets the effort for each job. Higher effort adds wait time fast. Change the effort only for these reasons, for a reason written in the plan ("Pick the model" rule 2), and in "Low-cost mode". Never go below low:
+The table sets the effort for each job: the effort at which the deciding board measured the model. Higher effort adds wait time fast. Change the effort only for these reasons, for a reason written in the plan ("Pick the model" rule 2), and in "Low-cost mode". Never go below low:
 
 - Claude:
   - If a job will run over 30 minutes, raise it to xhigh if it is lower. Anthropic advises this.
@@ -84,7 +83,7 @@ The table sets the effort for each job. Higher effort adds wait time fast. Chang
   - Use ultra only for work that splits into independent parts. No test shows that it helps the GPT-6 models.
   - Always run gpt-6.1-terra at max: also when speed matters, and in "Low-cost mode". On Bug Hunt Bench, it fixes far fewer bugs at xhigh and below (evidence.md, "Bug Hunt Bench").
 - Gemini:
-  - Argon at medium scores close to high on Bug Hunt Bench. Neon loses bugs at each step below xhigh. Do not use low on either for hard work.
+  - Neon loses bugs at each step below xhigh. Do not use low on Neon for hard work.
   - Never run Hydrogen below medium for speech in video, also when speed matters (gemini plugin README, "Media").
 - On any vendor, if speed matters more than quality, lower the effort by one step.
 
@@ -94,7 +93,7 @@ Use low-cost mode only when the user asks for it, for one vendor or for all. Wri
 
 - Claude: lower the effort by one step. Leave a job at low as it is.
 - Codex: leave gpt-6.1-terra as it is (see "Effort"). Else, lower the effort by one step. Leave a job at low as it is.
-- Gemini: move Argon from high to medium, and Neon one step lower. Leave Hydrogen as it is.
+- Gemini: lower Neon by one step. Leave Hydrogen as it is.
 
 The reasons are in `evidence.md`, "Plans, quotas and prices".
 
@@ -124,13 +123,11 @@ A new teammate does not see this conversation. Start every teammate prompt with 
   - Pass images with `-i '<file>'`.
   - If a model name fails, check `~/.codex/models_cache.json`.
 - Do not use the `codex:codex-rescue` agent or the `/codex:*` commands for teammates. The agent cannot set max or ultra, may rewrite the prompt, and resumes only "the last" task. Only the user can run `/codex:review` and `/codex:adversarial-review`.
-- Gemini: always pass the model, with the effort from the plan. The IDs are `gemini-4-argon-<effort>`, with low, medium or high, and `gemini-4-neon-<effort>` and `gemini-4-hydrogen-<effort>`, each with low, medium, high or xhigh.
+- Gemini: always pass the model, with the effort from the plan. The IDs are `gemini-4-neon-<effort>` and `gemini-4-hydrogen-<effort>`, each with low, medium, high or xhigh.
   - The Gemini route: at the start, run `uname -s; command -v antigravity` once. If it prints `Darwin` and a path, the route is exec, through the antigravity plugin. Else it is ask, through the gemini plugin. The route applies to every Gemini job.
-  - Fact check on the exec route: one job with `--search`, as "Other jobs on the exec route" says: `antigravity --search exec ... -s read-only --untrusted -m gemini-4-argon ...`. The prompt holds the claims and asks for a verdict, a reason and the source URLs for each claim. For text from a private document, follow step 3 of "Start procedure".
-  - Fact check on the ask route: `/gemini:review --model gemini-4-argon-<effort> [focus]`. Give the text to check in the same message.
   - Images on the exec route: one job with `-s read-only` that asks for the image. For untrusted input, add `--untrusted`, as "Other jobs on the exec route" says. If the JSONL has no `image.saved` line, the job failed (antigravity plugin `docs/design.md`, section 6, "Images").
   - Images on the ask route: `/gemini:ask --image-out` (gemini plugin README).
-  - Run the `/gemini:*` commands with the Skill tool (`gemini:ask`, `gemini:review`). Item 6 in "Teammate prompts" says which ones a teammate runs.
+  - Run the `/gemini:*` commands with the Skill tool (`gemini:ask`). Item 6 in "Teammate prompts" says which ones a teammate runs.
   - Other jobs on the exec route: run "Codex, one job" with `antigravity` in place of `codex`. Pass the model as `-m gemini-4-<family>` and the effort as `-c model_reasoning_effort=<effort>`. The other Codex rules apply too, with these differences:
     - Pass each input folder with `--read-root '<folder>'`, and each input file with `-i '<file>'`. Without `--untrusted`, Gemini's commands can also read the rest of the disk, as Codex can, except `~/.gemini` and the plugin's state (antigravity plugin `docs/design.md`, section 5, "What a command can do").
     - Use `-s workspace-write` only for a job that must change files: code that saves temp output also runs in `-s read-only` (antigravity plugin `docs/design.md`, section 5, "What a command can do").
@@ -139,7 +136,7 @@ A new teammate does not see this conversation. Start every teammate prompt with 
     - A job that needs a server starts it and uses it in one command (antigravity plugin `docs/design.md`, section 5, "The wrapper").
     - Keep the prompt under 180,000 bytes, and put large inputs in files: the CLI adds its run rules and has a cap (antigravity plugin `docs/design.md`, section 3, "Flags").
     - The antigravity plugin's `docs/design.md` holds the other rules, and section 3 holds the exit codes.
-  - Other jobs on the ask route: write the prompt to `<temp>/<job>/prompt.md`. Then run `/gemini:ask --background --model <id> --prompt-file <temp>/<job>/prompt.md`. The gemini plugin's README holds the other rules: files and folders (`--file`, `--dir`), follow-ups (`--resume`), media formats and sizes, JSON answers (`--schema`), the prompt cap and the review cap.
+  - Other jobs on the ask route: write the prompt to `<temp>/<job>/prompt.md`. Then run `/gemini:ask --background --model <id> --prompt-file <temp>/<job>/prompt.md`. The gemini plugin's README holds the other rules: files and folders (`--file`, `--dir`), follow-ups (`--resume`), media formats and sizes, JSON answers (`--schema`) and the prompt cap.
 
 ### Codex, a follow-up
 
@@ -171,10 +168,10 @@ These steps stop a Codex or `antigravity` job.
 
 ## Results and retries
 
-1. Check each result. A job is done only when its output exists, is not empty, and meets the "done" of its brief. Codex and `antigravity`: the call exits 0, and the `-o` file of the attempt is not empty. With `--output-schema`, the file must also parse as JSON and fit the schema: neither CLI guarantees it. `/gemini:*`: exit 0 and a non-empty answer (the text, the JSON with `--schema`, the `[image]` lines with `--image-out`, or the findings of a review). It is not done if the header of a review says `degraded` or `truncated`, or if an ask has a `[note]` line that says the answer was cut off or compacted, unless the job accepts a partial answer. Claude: if a result ends with `[result truncated`, ask the teammate to send the full report as item 4 in "Teammate prompts" says. A job that ended and is not done has failed.
-2. If a vendor stops a job on a usage limit, move the job to its next model at once. A `/gemini:*` command that fails with "agy has no quota left", or an `antigravity` call that exits 3, has stopped on a usage limit.
+1. Check each result. A job is done only when its output exists, is not empty, and meets the "done" of its brief. Codex and `antigravity`: the call exits 0, and the `-o` file of the attempt is not empty. With `--output-schema`, the file must also parse as JSON and fit the schema: neither CLI guarantees it. `/gemini:ask`: exit 0 and a non-empty answer (the text, the JSON with `--schema`, or the `[image]` lines with `--image-out`). It is not done if an ask has a `[note]` line that says the answer was cut off or compacted, unless the job accepts a partial answer. Claude: if a result ends with `[result truncated`, ask the teammate to send the full report as item 4 in "Teammate prompts" says. A job that ended and is not done has failed.
+2. If a vendor stops a job on a usage limit, move the job to its next model at once. Never wait for the limit to reset. If the next model has no quota either, move the job to the best model of its row, or of the nearest row, on a vendor that still has quota and can do the job, also if the job then loses its vendor independence. If no such model exists, such as for video when Gemini has no quota, it is a safety stop. A `/gemini:*` command that fails with "agy has no quota left", or an `antigravity` call that exits 3, has stopped on a usage limit.
 3. If a job fails for another reason, such as a crash, a timeout, bad output or a failed check, and it is not a safety stop (see "Safety stops"), retry it once. If the retry also fails, move the job to its next model. Do not retry on the next model.
-4. A job's next model is the one in its plan row. Pick it from the job's row in "Pick the model": the model that the job does not use, unless its vendor did the work that the job checks ("Pick the model" rule 3). If a job must move to its next model and has none, or the next model also fails, it is a safety stop (see "Safety stops"), unless a calling skill names a recovery. Before a retry or a move, if the job changes files or other systems, check what the failed attempt changed, and say it in the new brief.
+4. A job's next model is the one in its plan row. Pick it from the job's row in "Pick the model": the model that the job does not use, unless its vendor did the work that the job checks ("Pick the model" rule 3). Except on a usage limit (rule 2), if a job must move to its next model and has none, or the next model also fails, it is a safety stop (see "Safety stops"), unless a calling skill names a recovery. Before a retry or a move, if the job changes files or other systems, check what the failed attempt changed, and say it in the new brief.
 
 ## Safety stops
 
@@ -189,13 +186,13 @@ In a safety stop, stop the failed job, and do not retry it. Jobs that do not nee
 
 ## Checking a thesis
 
-Use this to check a thesis or an argument. To check only claims of fact, use the "Fact check of claims" row.
+Use this to check a thesis or an argument. To check only claims of fact, use the "Web research and fact check" row.
 
-Run three checks in order, then write the conclusion. Each check gets the thesis and all earlier results. Each check uses a different vendor on purpose: here, independence matters more than the table. If a check must move to a vendor that another check uses, it is a safety stop.
+Run three checks in order, then write the conclusion. Each check gets the thesis and all earlier results. Each check uses a different vendor on purpose: here, independence matters more than the table. If a check must move to a vendor that another check uses, it is a safety stop, except on a usage limit ("Results and retries" rule 2).
 
-1. **Facts:** Gemini 4 Argon at high checks every claim with a fact check ("How to call each vendor"). A fact check reads only up to its cap: the review cap on the ask route (gemini plugin README), and on the exec route the prompt limit in "Other jobs on the exec route". If the claims are longer, split them into parts under the cap, and run one fact check for each part.
-2. **Reasoning:** Codex gpt-6.1-sol at high names up to 5 unstated assumptions, from least to most supported, and any motivated reasoning. If it finds none, it says so. No verdict.
-3. **Defense:** a fresh Claude Opus 5.5 teammate at high writes the strongest defense against that critique. It concedes facts proven wrong and defends the rest.
+1. **Facts:** the first choice of the "Web research and fact check" row checks every claim. The prompt asks for a verdict, a reason and the source URLs for each claim. If the thesis comes from a private document, skip this check, and say so in the conclusion ("Start procedure" step 3).
+2. **Reasoning:** the first choice of the "Judgment, planning, critique" row names up to 5 unstated assumptions, from least to most supported, and any motivated reasoning. If it finds none, it says so. No verdict.
+3. **Defense:** a fresh teammate on the second choice of the "Judgment, planning, critique" row writes the strongest defense against that critique. It concedes facts proven wrong and defends the rest.
 4. **Conclusion:** the conductor weighs all three results and states what holds, at what confidence.
 
 ## Watchdog

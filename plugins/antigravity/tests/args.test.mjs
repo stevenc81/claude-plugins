@@ -33,11 +33,11 @@ test("-o is required", () => {
 
 test("the recipe line of conduct parses, with `-` last", () => {
   const options = parseArgs(
-    ["exec", "--skip-git-repo-check", "--json", "-C", "/my proj", "-s", "workspace-write", "-m", "gemini-4-argon", "-c", "model_reasoning_effort=medium", "-o", "/t/out.md", "-"]
+    ["exec", "--skip-git-repo-check", "--json", "-C", "/my proj", "-s", "workspace-write", "-m", "gemini-4-carbon", "-c", "model_reasoning_effort=medium", "-o", "/t/out.md", "-"]
   );
   assert.equal(options.project, "/my proj");
   assert.equal(options.mode, "workspace-write");
-  assert.equal(options.model, "gemini-4-argon-medium");
+  assert.equal(options.model, "gemini-4-carbon-medium");
   assert.equal(options.output, "/t/out.md");
   assert.equal(options.threadId, null);
 });

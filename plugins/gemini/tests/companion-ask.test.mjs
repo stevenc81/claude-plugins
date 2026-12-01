@@ -57,7 +57,7 @@ function reply(fields = {}) {
 const useAgyVersion = (detail) => setBinaryAvailableForTest(() => ({ available: true, detail }));
 beforeEach(() => {
   setRunReviewForTest(null);
-  useAgyVersion("1.5.7");
+  useAgyVersion("1.5.20");
 });
 afterEach(() => {
   setRunReviewForTest(null);
@@ -543,15 +543,6 @@ test("ask --resume passes the conversation ID to agy and prints it", async () =>
   assert.equal(out, "PLUM\n\n[conversation] 3c758fbe-ecb4-4d7b-a9f9-94bda6aad668\n");
 });
 
-test("ask --resume fails, and drops the answer, when agy started a new conversation instead", async () => {
-  // agy 1.4.3 only warns on stderr for an unknown ID and answers in a new conversation (build test b7).
-  setRunReviewForTest(async () => reply({ conversationId: "0a4b54d6-0fa9-4430-bc69-5e3d806ab810", response: "OK.\n" }));
-  await assert.rejects(
-    () => handleAsk(["--resume", "00000000-0000-4000-8000-000000000000"], { stdin: "hi" }),
-    (err) => err instanceof ConfigError && /no conversation "00000000-0000-4000-8000-000000000000"/.test(err.message)
-  );
-});
-
 test("ask --dir adds each folder with --add-dir, lists the folders and runs from a fresh temp folder", async () => {
   const a = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-ask-dir-a-"));
   const b = fs.mkdtempSync(path.join(os.tmpdir(), "gemini-ask-dir-b-"));
@@ -664,21 +655,21 @@ test("ask --dir and --file work together", async () => {
   }
 });
 
-test("ask, with or without --dir, fails before the run on an agy older than 1.5.7 or with no version", async () => {
+test("ask, with or without --dir, fails before the run on an agy older than 1.5.20 or with no version", async () => {
   setRunReviewForTest(async () => {
     throw new Error("should not be called");
   });
   for (const argv of [[], ["--dir", os.tmpdir()]]) {
-    for (const detail of ["1.5.6", "1.4.7", "agy not found on PATH"]) {
+    for (const detail of ["1.5.19", "1.4.7", "agy not found on PATH"]) {
       useAgyVersion(detail);
       await assert.rejects(
         () => handleAsk(argv, { stdin: "hi" }),
-        (err) => err instanceof ConfigError && /needs agy 1\.5\.7 or later/.test(err.message) && /agy update/.test(err.suggestion),
+        (err) => err instanceof ConfigError && /needs agy 1\.5\.20 or later/.test(err.message) && /agy update/.test(err.suggestion),
         detail
       );
     }
   }
-  for (const detail of ["1.5.7", "1.6.0", "2.0.0"]) {
+  for (const detail of ["1.5.20", "1.6.0", "2.0.0"]) {
     useAgyVersion(detail);
     setRunReviewForTest(async () => reply());
     await captureStdout(() => handleAsk(["--dir", os.tmpdir()], { stdin: "hi" }));

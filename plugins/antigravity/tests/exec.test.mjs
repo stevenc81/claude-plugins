@@ -276,12 +276,12 @@ test("agy's own exit 3 gives exit 1, never exit 3: `timeout` with the time-limit
 });
 
 test("an unknown model gives exit 2 (`usage`) and says to run `agy models`", (t) => {
-  const stderr = 'error: invalid model selection (--model "gemini-4-argon-xhigh" --effort ""): model gemini-4-argon-xhigh is not recognized as a known model or custom model in settings\nAvailable models:\n  Gemini 4 Argon (High)\n';
+  const stderr = 'error: invalid model selection (--model "gemini-4-carbon-xhigh" --effort ""): model gemini-4-carbon-xhigh is not recognized as a known model or custom model in settings\nAvailable models:\n  Gemini 4 Carbon (High)\n';
   const { cli, recorded } = setup(t, { stdout: "", stderr, exit: 1 });
-  const r = cli(["exec", "--json", "-m", "gemini-4-argon", "-c", "model_reasoning_effort=xhigh"]);
+  const r = cli(["exec", "--json", "-m", "gemini-4-carbon", "-c", "model_reasoning_effort=xhigh"]);
   assert.equal(r.status, 2);
-  assert.match(failedLine(r, "usage"), /agy does not know the model "gemini-4-argon-xhigh"\. Run `agy models`/);
-  assert.ok(recorded().argv.includes("--model=gemini-4-argon-xhigh"), "the CLI does not check the model: agy does");
+  assert.match(failedLine(r, "usage"), /agy does not know the model "gemini-4-carbon-xhigh"\. Run `agy models`/);
+  assert.ok(recorded().argv.includes("--model=gemini-4-carbon-xhigh"), "the CLI does not check the model: agy does");
 });
 
 test("an empty answer gives exit 1 (`empty`), and the message names the calls that the gate denied", (t) => {
@@ -691,21 +691,6 @@ test("a follow-up runs in the thread's run folder with --conversation, from anot
   assert.deepEqual(fs.readdirSync(second.policy.files), [], "files/ is emptied: -i must be passed again");
   assert.ok(!fs.existsSync(second.policy.log), "the gate log is emptied");
   assert.equal(fs.readFileSync(path.join(second.policy.scratch, "from-turn-1.txt"), "utf8"), "kept");
-});
-
-test("a follow-up that agy answers in another conversation gives exit 2 (`thread`): only turn.failed on stdout, and no thread file", (t) => {
-  const { stateRoot, job, cli, recorded, setScenario, record } = setup(t);
-  assert.equal(cli(["exec", "--json"]).status, 0);
-  setScenario({ conversation: "conv-NEW", hang: true });
-  const out = path.join(job, "out-2.md");
-  const r = cli(["exec", "resume", "conv-1", "--json", "-o", out]);
-  assert.equal(r.status, 2, r.stderr);
-  assert.equal(r.lines.length, 1, r.stdout);
-  assert.match(failedLine(r, "thread", "conv-1"), /agy does not know the thread conv-1/);
-  assert.deepEqual(fs.readdirSync(path.join(stateRoot, "threads")), ["conv-1"]);
-  assert.ok(recorded().argv.includes("--conversation=conv-1"));
-  assert.ok(fs.existsSync(`${record}.sigterm`), "the CLI stopped agy");
-  assert.ok(!fs.existsSync(out));
 });
 
 test("a follow-up with an unknown or malformed thread ID gives exit 2 (`thread`) before any agy call", (t) => {
