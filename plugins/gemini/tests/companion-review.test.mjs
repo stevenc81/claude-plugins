@@ -72,7 +72,7 @@ const okPayload = {
 
 beforeEach(() => {
   setRunReviewForTest(null);
-  setBinaryAvailableForTest(() => ({ available: true, detail: "1.5.7" }));
+  setBinaryAvailableForTest(() => ({ available: true, detail: "1.5.20" }));
 });
 afterEach(() => {
   setRunReviewForTest(null);
@@ -83,11 +83,11 @@ test("review fails before the run on an agy older than the hook minimum or with 
   setRunReviewForTest(async () => {
     throw new Error("should not be called");
   });
-  for (const detail of ["1.5.6", "agy not found on PATH"]) {
+  for (const detail of ["1.5.19", "agy not found on PATH"]) {
     setBinaryAvailableForTest(() => ({ available: true, detail }));
     await assert.rejects(
       () => handleReview([], { stdin: "Claim." }),
-      (err) => err instanceof ConfigError && /needs agy 1\.5\.7 or later/.test(err.message),
+      (err) => err instanceof ConfigError && /needs agy 1\.5\.20 or later/.test(err.message),
       detail
     );
   }
@@ -137,7 +137,7 @@ test("happy path: renders structured output with claims and sources, passes the 
   assert.match(out, /tokens: 34702 in \/ 407 out/);
   assert.doesNotMatch(out, /refused/);
   // The hardcoded primary model is surfaced in the header.
-  assert.match(out, /model: gemini-4-argon-high/);
+  assert.match(out, new RegExp(`model: ${PRIMARY_REVIEW_MODEL}`));
 });
 
 test("grounding footer warns when no tool calls AND no claim sources", async () => {
@@ -221,7 +221,7 @@ test("--json mode emits stable payload with model selection fields", async () =>
   assert.equal(payload.timedOut, false);
   assert.equal(payload.tokens.output_tokens, 407);
   assert.equal(Object.prototype.hasOwnProperty.call(payload, "toolCalls"), false);
-  assert.equal(payload.model, "gemini-4-argon-high");
+  assert.equal(payload.model, PRIMARY_REVIEW_MODEL);
   for (const key of ["requestedModel", "fellBack", "fallbackReason"]) assert.equal(Object.hasOwn(payload, key), false, key);
   assert.equal(Object.prototype.hasOwnProperty.call(payload, "downgraded"), false);
 });
@@ -297,7 +297,7 @@ test("header shows the agy version and the model", async () => {
   const out = await captureStdout(() => handleReview([], { stdin: "claim body" }));
   assert.match(out, /agy 1\.0\.0/);
   // The plugin now selects the model, so the header names it.
-  assert.match(out, /model: gemini-4-argon-high/);
+  assert.match(out, new RegExp(`model: ${PRIMARY_REVIEW_MODEL}`));
   assert.doesNotMatch(out, /downgraded from/i);
 });
 
@@ -308,19 +308,15 @@ test("--model picks the review model", async () => {
     return { ...okPayload, model: args.model };
   });
   const json = JSON.parse(
-    await captureStdout(() => handleReview(["--model", "gemini-4-argon-medium", "--json"], { stdin: "claim body" }))
+    await captureStdout(() => handleReview(["--model", "gemini-4-neon-medium", "--json"], { stdin: "claim body" }))
   );
-  assert.deepEqual(calls, ["gemini-4-argon-medium"]);
-  assert.equal(json.model, "gemini-4-argon-medium");
+  assert.deepEqual(calls, ["gemini-4-neon-medium"]);
+  assert.equal(json.model, "gemini-4-neon-medium");
 });
 
 test("--model needs a value", async () => {
   setRunReviewForTest(async () => okPayload);
   await assert.rejects(() => handleReview(["--model"], { stdin: "x" }), ConfigError);
-});
-
-test("the review model is Gemini 4 Argon", () => {
-  assert.equal(PRIMARY_REVIEW_MODEL, "gemini-4-argon-high");
 });
 
 test("uses the primary model only when it succeeds", async () => {
@@ -330,16 +326,16 @@ test("uses the primary model only when it succeeds", async () => {
     return { ...okPayload, model: args.model };
   });
   const out = await captureStdout(() => handleReview([], { stdin: "a claim to check" }));
-  assert.deepEqual(calls, ["gemini-4-argon-high"]);
-  assert.match(out, /model: gemini-4-argon-high/);
+  assert.deepEqual(calls, ["gemini-4-neon-high"]);
+  assert.match(out, /model: gemini-4-neon-high/);
 });
 
 test("a failed run reports its error and is not retried on another model", async () => {
   for (const [argv, err] of [
-    [[], new AgyModelError('agy does not know the model "gemini-4-argon-high".')],
+    [[], new AgyModelError(`agy does not know the model "${PRIMARY_REVIEW_MODEL}".`)],
     [[], new AgyConnectionError("agy --print failed (1): service unavailable")],
     [[], new AgyAuthError("agy is not signed in")],
-    [[], new AgyQuotaError('agy has no quota left for "gemini-4-argon-high": RESOURCE_EXHAUSTED')],
+    [[], new AgyQuotaError(`agy has no quota left for "${PRIMARY_REVIEW_MODEL}": RESOURCE_EXHAUSTED`)],
     [[], new AgyTimeoutError("agy --print did not finish within 1230000ms.")],
     [[], new AgyInterruptedError("Stopped by SIGTERM.")],
     [["--model", "gemini-3.8-flash-high"], new AgyConnectionError("flash service unavailable")]

@@ -29,7 +29,7 @@ Building the command:
 - If the raw arguments include `--model <id>`, pass `--model` and the ID as two arguments, with the ID single-quoted. Leave `--model` out when the caller gave none. The plugin then uses its default model.
 - Pass the rest of the raw arguments (the focus text) as ONE single-quoted argument, after a `--` argument, so text that starts with `--` is not read as a flag. Write each `'` inside it as `'\''`. Leave out both when there is no focus text.
 - Example: for the raw arguments `check Node's "LTS" date`, the arguments are `-- 'check Node'\''s "LTS" date'`.
-- Example: for the raw arguments `--model gemini-4-argon-medium focus on dates`, the arguments are `--model 'gemini-4-argon-medium' -- 'focus on dates'`.
+- Example: for the raw arguments `--model gemini-4-neon-medium focus on dates`, the arguments are `--model 'gemini-4-neon-medium' -- 'focus on dates'`.
 
 Flow:
 - If you are a subagent, run the review in the foreground: see "Subagent flow" below. A subagent is not woken when its own background task ends, so its result would never come back.

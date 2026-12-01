@@ -29,34 +29,14 @@ function captureStdout(fn) {
     .then(() => chunks.join(""));
 }
 
-// Real `agy models` output from agy 1.3.6 (TSV id<TAB>display name), trimmed.
+// Synthetic `agy models` output (TSV id<TAB>display name): the two rows the model check needs.
 const MODELS_TSV = [
-  "gemini-4-argon-medium\tGemini 4 Argon (Medium)",
-  "gemini-4-argon-high\tGemini 4 Argon (High)",
-  "gemini-4-argon-low\tGemini 4 Argon (Low)",
-  "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
-  "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
+  "gemini-4-neon-high\tGemini 4 Neon (High)",
   "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
-  "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
-  "gpt-oss-120b-medium\tGPT-OSS 120B (Medium)",
   ""
 ].join("\n");
 
 // Real `agy --print=/usage --output-format=json` shape from agy 1.3.6, trimmed.
-// Argon is its own group, with a weekly bucket only.
-const ARGON_GROUP = {
-  name: "Gemini 4 Argon",
-  buckets: [
-    {
-      id: "gemini-argon-wtu-weekly",
-      name: "Gemini 4 Argon Weekly Limit",
-      window: "weekly",
-      remaining_fraction: 0.9825,
-      reset_time: "2026-10-23T01:23:48Z"
-    }
-  ]
-};
-
 const USAGE_JSON = JSON.stringify({
   conversation_id: "",
   status: "SUCCESS",
@@ -79,8 +59,7 @@ const USAGE_JSON = JSON.stringify({
             { id: "3p-weekly", window: "weekly", remaining_fraction: 1, reset_time: "2026-10-17T11:51:36Z" },
             { id: "3p-5h", window: "5h", remaining_fraction: 1, reset_time: "2026-10-10T16:51:36Z" }
           ]
-        },
-        ARGON_GROUP
+        }
       ]
     }
   }
@@ -188,9 +167,9 @@ test("setup model check reports ok when the review model is listed by agy models
 
 test("setup model check FAILS and exits 1 when the review model is not listed", async () => {
   setRunReviewForTest(canaryOk);
-  setRunCommandForTest(fakeCommands({ models: MODELS_TSV.replace(/^gemini-4-argon-high\t.*\n/m, "") }));
+  setRunCommandForTest(fakeCommands({ models: MODELS_TSV.replace(/^gemini-4-neon-high\t.*\n/m, "") }));
   const { out, exitCode, line } = await runSetup();
-  assert.match(line("Model check:"), /FAILED, review model 'gemini-4-argon-high' is not listed/);
+  assert.match(line("Model check:"), new RegExp(`FAILED, review model '${PRIMARY_REVIEW_MODEL}' is not listed`));
   assert.match(out, /The review model is not listed/);
   assert.match(out, /agy models/);
   assert.equal(exitCode, 1);
@@ -207,16 +186,16 @@ test("setup model check is unknown (exit 0) when agy models fails", async () => 
   assert.notEqual(exitCode, 1);
 });
 
-test("setup shows Gemini weekly, 5-hour and Argon weekly quota from /usage", async () => {
+test("setup shows Gemini weekly and 5-hour quota from /usage", async () => {
   setRunReviewForTest(canaryOk);
   const { line } = await runSetup();
   assert.equal(
     line("Gemini quota:"),
-    "Gemini quota:  weekly 97% left, resets 2026-10-11T07:37:02Z; 5-hour 99% left, resets 2026-10-10T16:44:37Z; Argon weekly 98% left, resets 2026-10-23T01:23:48Z"
+    "Gemini quota:  weekly 97% left, resets 2026-10-11T07:37:02Z; 5-hour 99% left, resets 2026-10-10T16:44:37Z"
   );
 });
 
-test("setup reads each quota group by name, not by order: Argon listed first", async () => {
+test("setup reads each quota group by name, not by order: Claude and GPT listed first", async () => {
   setRunReviewForTest(canaryOk);
   const usage = JSON.parse(USAGE_JSON);
   usage.command.data.groups.reverse();
@@ -225,21 +204,6 @@ test("setup reads each quota group by name, not by order: Argon listed first", a
   const { quota } = JSON.parse(out);
   assert.equal(quota.weekly.remainingPercent, 97);
   assert.equal(quota.fiveHour.remainingPercent, 99);
-  assert.equal(quota.argon.weekly.remainingPercent, 98);
-});
-
-test("setup quota leaves out Argon when /usage has no Argon group (older agy)", async () => {
-  setRunReviewForTest(canaryOk);
-  const usage = JSON.parse(USAGE_JSON);
-  usage.command.data.groups = usage.command.data.groups.filter((g) => !/argon/i.test(g.name));
-  setRunCommandForTest(fakeCommands({ usage: JSON.stringify(usage) }));
-  const { line } = await runSetup();
-  assert.equal(
-    line("Gemini quota:"),
-    "Gemini quota:  weekly 97% left, resets 2026-10-11T07:37:02Z; 5-hour 99% left, resets 2026-10-10T16:44:37Z"
-  );
-  const json = JSON.parse((await runSetup(["--json"])).out);
-  assert.equal(json.quota.argon, null);
 });
 
 test("setup still works and says quota is unknown when /usage fails", async () => {
@@ -271,8 +235,7 @@ test("setup --json includes promptOk, modelStatus, per-model results and quota",
   assert.deepEqual(parsed.models.ask, { model: "gemini-4-hydrogen-medium", ok: true });
   assert.deepEqual(parsed.quota, {
     weekly: { remainingPercent: 97, resetTime: "2026-10-11T07:37:02Z" },
-    fiveHour: { remainingPercent: 99, resetTime: "2026-10-10T16:44:37Z" },
-    argon: { weekly: { remainingPercent: 98, resetTime: "2026-10-23T01:23:48Z" } }
+    fiveHour: { remainingPercent: 99, resetTime: "2026-10-10T16:44:37Z" }
   });
 });
 
@@ -323,7 +286,7 @@ test("setup runs every agy call in one gated temp folder that allows no tool, an
   const decisions = {};
   setBinaryAvailableForTest((cmd, args, opts) => {
     cwds.add(opts?.cwd);
-    return { available: true, detail: "1.5.7" };
+    return { available: true, detail: "1.5.20" };
   });
   const commands = fakeCommands();
   setRunCommandForTest((cmd, args, opts) => {
@@ -409,18 +372,18 @@ test("setup fails before any agy call on an agy older than the hook minimum or w
   setRunCommandForTest(() => {
     throw new Error("should not be called");
   });
-  for (const detail of ["1.5.6", "agy ok"]) {
+  for (const detail of ["1.5.19", "agy ok"]) {
     setBinaryAvailableForTest(() => ({ available: true, detail }));
     const { out, exitCode } = await runSetup();
     assert.equal(exitCode, 1, detail);
-    assert.match(out, /needs agy 1\.5\.7 or later.*agy update/, detail);
+    assert.match(out, /needs agy 1\.5\.20 or later.*agy update/, detail);
     const json = JSON.parse((await runSetup(["--json"])).out);
-    assert.match(json.nextSteps[0], /needs agy 1\.5\.7 or later/, detail);
+    assert.match(json.nextSteps[0], /needs agy 1\.5\.20 or later/, detail);
   }
 });
 
 test("setup --json has promptDetail and nextSteps when the canary reply is wrong", async () => {
-  setBinaryAvailableForTest(() => ({ available: true, detail: "1.5.7" }));
+  setBinaryAvailableForTest(() => ({ available: true, detail: "1.5.20" }));
   setRunReviewForTest(async (args) => ({ ...(await canaryOk(args)), text: "hello", response: "hello" }));
   const { out, exitCode } = await runSetup(["--json"]);
   assert.equal(exitCode, 1);
@@ -436,7 +399,7 @@ test("setup --json prints JSON also when agy is missing or the canary fails", as
   assert.equal(exitCode, 1);
   assert.equal(JSON.parse(out).agy.available, false);
 
-  setBinaryAvailableForTest(() => ({ available: true, detail: "1.5.7" }));
+  setBinaryAvailableForTest(() => ({ available: true, detail: "1.5.20" }));
   setRunReviewForTest(async () => {
     throw new AgyAuthError("agy is not signed in: unauthorized");
   });

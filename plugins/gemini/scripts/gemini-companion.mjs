@@ -44,11 +44,8 @@ const MAX_MESSAGE_BYTES = 190_000;
 // single agy session. The rest of MAX_MESSAGE_BYTES is room for the part header.
 const PART_BYTES = 180_000;
 // The whole ask prompt, with the file and folder lists and the tool rule, over
-// all parts. It travels on stdin, so no argv limit applies. The cap is the
-// largest size tested live: in October 2026 a 719 KB prompt in 4 parts reached
-// gemini-3.8-flash-low and gemini-4-argon-low whole. At 1 MB, agy compacted the
-// Flash conversation at part 5 of 6, so Gemini kept only a summary of the
-// earlier parts.
+// all parts. It travels on stdin, so no argv limit applies. See the README,
+// "/gemini:ask", the bullet "Tested live".
 const MAX_ASK_PROMPT_BYTES = 720_000;
 // A --file media file over this size is refused before the run. In October
 // 2026, on agy 1.4.3 with gemini-3.8-flash-low, a 24.4 MB video worked and a
@@ -94,15 +91,13 @@ export function toolRule({ pages = true, image = false } = {}) {
     `Never run shell commands, write files or start ${image ? "any other subagent" : "subagents"}: ${NO_PERMISSION}`
   ].join(" ");
 }
-// The oldest agy that every run needs. Before 1.4.7 agy did not load hooks when
-// the user signs in with Application Default Credentials (AGY_ADC_AUTH), so an
-// older agy could run with no gate and no warning. Every run passes --settings
-// (see agy-runner.mjs), which was tested only on 1.5.7.
-export const MIN_HOOK_AGY_VERSION = [1, 5, 7];
+// The oldest agy that every run needs. From 1.5.20, agy fails on an unknown
+// --conversation ID, so the plugin does not check the ID it gets back.
+export const MIN_HOOK_AGY_VERSION = [1, 5, 20];
 // The newest agy that this plugin was tested on, with tests/smoke-agy.mjs.
 // /gemini:setup warns on a newer one, so that someone runs the smoke test and
 // then raises this number.
-export const TESTED_AGY_VERSION = [1, 5, 13];
+export const TESTED_AGY_VERSION = [1, 5, 20];
 const SMOKE_TEST = fileURLToPath(new URL("../tests/smoke-agy.mjs", import.meta.url));
 
 // -1, 0 or 1 as the x.y.z in `version` is below, at or above `v`; null when
@@ -219,13 +214,13 @@ function copyRegularFile(file, dest, label) {
 }
 
 // Model policy for /gemini:review: run the --model the caller chose, or Gemini 4
-// Argon by default. A failed run reports its error and is not retried on
+// Neon by default. A failed run reports its error and is not retried on
 // another model. See the README FAQ.
 //
 // These are the slug IDs printed by `agy models`. The trailing effort tier
 // (`-high`) is part of the slug; agy also has a separate `--effort` flag we do
 // not use. Keep these in sync with `agy models`; `/gemini:setup` checks them.
-export const PRIMARY_REVIEW_MODEL = "gemini-4-argon-high";
+export const PRIMARY_REVIEW_MODEL = "gemini-4-neon-high";
 export const DEFAULT_ASK_MODEL = "gemini-4-hydrogen-medium";
 
 let runReviewImpl = realRunReview;
@@ -531,18 +526,15 @@ function listModels(cwd) {
 
 /**
  * Gemini quota from `agy --print=/usage --output-format=json`. Free; null on any failure.
- * agy reports "Gemini Models" (Neon, Hydrogen and Flash) and "Gemini 4 Argon" as separate groups.
- * Both names contain "Gemini", so each group is matched by name, never by order.
- * Argon has a weekly limit only; `argon` is null when agy does not report it.
+ * agy reports one "Gemini Models" group (agy 1.5.20), next to "Claude and GPT models".
+ * The group is matched by its exact name, never by order.
  */
 function readQuota(cwd) {
   const r = runCommandImpl("agy", ["--print=/usage", "--output-format=json"], { cwd, timeoutMs: 30_000 });
   if (r.error || r.status !== 0) return null;
   try {
     const groups = JSON.parse(r.stdout).command?.data?.groups ?? [];
-    const names = (g) => String(g?.name ?? "");
-    const gemini = groups.find((g) => /gemini/i.test(names(g)) && !/argon/i.test(names(g)));
-    const argon = groups.find((g) => /argon/i.test(names(g)));
+    const gemini = groups.find((g) => g?.name === "Gemini Models");
     if (!gemini) return null;
     const bucket = (group, window) => {
       const b = (group?.buckets ?? []).find((x) => x?.window === window);
@@ -551,8 +543,7 @@ function readQuota(cwd) {
     };
     return {
       weekly: bucket(gemini, "weekly"),
-      fiveHour: bucket(gemini, "5h"),
-      argon: argon ? { weekly: bucket(argon, "weekly") } : null
+      fiveHour: bucket(gemini, "5h")
     };
   } catch {
     return null;
@@ -901,13 +892,6 @@ export async function handleAsk(argv, { stdin = null } = {}) {
     removeNeutralCwd(cwd);
   }
 
-  // agy only warns when it has no such conversation, and answers in a new
-  // one without the earlier turns. That answer would mislead, so it is dropped.
-  if (options.resume && result.conversationId !== options.resume) {
-    throw new ConfigError(`agy has no conversation "${options.resume}", so it started a new one. Its answer is not shown.`, {
-      suggestion: "Pass the ID from the [conversation] line of an earlier /gemini:ask answer, or ask without --resume."
-    });
-  }
   const conversationId = result.conversationId ?? null;
   const deniedActions = result.deniedActions ?? [];
   const timedOut = Boolean(result.timedOut);

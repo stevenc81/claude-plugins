@@ -291,11 +291,11 @@ export function policyFor(access, runDir, { search = false, home = null, env = c
  * command rule is the whole wrapper in front of the command, so it names this
  * turn's profile: when a hook exits 0 and prints nothing, agy runs what its
  * own rules allow, and a rule for `sandbox-exec` alone let a command bring its
- * own profile (agy 1.5.16). `mcp(*)`: without it, agy refused `call_mcp_tool`
+ * own profile. `mcp(*)`: without it, agy refused `call_mcp_tool`
  * in a headless run. The `deny` rules are for that same case, when the gate
  * gives no answer: they keep `write_file` out of the guarded paths and out of
  * a config folder at the top of a write root. agy matches them by path, also
- * through a symlink, but not in another letter case (agy 1.5.16), so a config
+ * through a symlink, but not in another letter case, so a config
  * folder that exists goes in by its name on disk.
  */
 export function settingsFor(policy) {

@@ -37,7 +37,7 @@ const QUOTA_MARKER = new RegExp(
     "RESOURCE_EXHAUSTED",
     // "quota exceeded", "rate limit has been reached"
     String.raw`\b${LIMIT}\s+(?:has been\s+|was\s+|is\s+)?${USED_UP}\b`,
-    // "reached your Gemini 4 Argon quota", "exceeded the weekly limit", "ran out of quota"
+    // "reached your Gemini 4 Neon quota", "exceeded the weekly limit", "ran out of quota"
     String.raw`\b(?:${USED_UP}|ran out of)\s+(?:(?:your|the|its)\s+)?(?:[\w-]+\s+){0,4}${LIMIT}\b`
   ].join("|"),
   "i"
@@ -166,8 +166,9 @@ function errorForExit({ code, signal, result, plain, stderr, model }) {
 
   const resultError = typeof result?.error === "string" ? result.error : "";
   // Both stderr and the result's error, so that unrelated stderr, such as a
-  // warning, cannot hide the error.
-  const detail = [stderr.trim(), resultError].filter(Boolean).join("; ") || plain.trim() || `exit ${code ?? signal}`;
+  // warning, cannot hide the error. The result's error only once: agy 1.5.20
+  // writes it to stderr too.
+  const detail = [stderr.trim(), stderr.includes(resultError) ? "" : resultError].filter(Boolean).join("; ") || plain.trim() || `exit ${code ?? signal}`;
   // The unknown-model text lists display names such as "Gemini 3.1 Pro", so it
   // must be matched before the auth word list below.
   if (UNKNOWN_MODEL_MARKER.test(detail)) {
@@ -182,8 +183,7 @@ function errorForExit({ code, signal, result, plain, stderr, model }) {
     });
   }
   return new AgyConnectionError(`agy failed (${code ?? signal}): ${detail}`, {
-    suggestion:
-      "Verify `agy --version` works and you are signed in. Rerun with GEMINI_PLUGIN_CC_DEBUG=1 for details."
+    suggestion: "Rerun with GEMINI_PLUGIN_CC_DEBUG=1 for details."
   });
 }
 
@@ -259,12 +259,6 @@ async function runPartsThenSchema({ parts, promptTimeoutMs = DEFAULT_PROMPT_TIME
     });
   }
   const result = await runSession({ ...options, conversationId: ingest.conversationId, promptTimeoutMs: leftMs });
-  if (result.conversationId !== ingest.conversationId) {
-    throw new AgyConnectionError(
-      `agy answered the question in conversation ${result.conversationId}, not in ${ingest.conversationId}, which holds the parts.`,
-      { suggestion: "Rerun the ask." }
-    );
-  }
   if (result.compacted) {
     throw new ConfigError(`agy compacted the conversation at the question, after all ${parts.length} parts, so Gemini no longer had the whole input.`, {
       suggestion: COMPACTED_SUGGESTION

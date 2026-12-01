@@ -193,8 +193,7 @@ function formatQuota(quota) {
   if (!quota) return "unknown (could not read `agy -p /usage`)";
   const part = (label, b) =>
     b ? `${label} ${b.remainingPercent}% left, resets ${b.resetTime}` : `${label} unknown`;
-  const flash = `${part("weekly", quota.weekly)}; ${part("5-hour", quota.fiveHour)}`;
-  return quota.argon ? `${flash}; ${part("Argon weekly", quota.argon.weekly)}` : flash;
+  return `${part("weekly", quota.weekly)}; ${part("5-hour", quota.fiveHour)}`;
 }
 
 // The last line names the conversation, which `ask --resume <id>` continues.

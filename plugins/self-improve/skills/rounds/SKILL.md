@@ -34,7 +34,7 @@ The conductor follows this section, and pastes it into every teammate prompt.
 
 - Use the skill `orchestrate:conduct` for the team. Conduct decides the effort, the vendor calls and the retries. This skill decides the briefs, the files and where they live, the round steps and the failures. The loop keeps `<temp>` at the end.
 - This skill owns the plan and `<temp>`, as conduct allows a calling skill to. It uses the conduct watchdog (see "Watchdog"). Conduct "Start procedure" steps 1 and 2 run once, in Setup steps 9 and 10. The team stays the same in every round.
-- Pick the reviewer once, in the plan: the first model in conduct's "Code review" row whose vendor differs from the builder's, unless the user names the models in Setup. Write the reason in the plan.
+- Pick the reviewer once, in the plan: the first model in conduct's "Debugging, root cause, code review" row whose vendor differs from the builder's, unless the user names the models in Setup. Write the reason in the plan.
 
 Keep the reviewer model, effort and review.md the same in every round, so that the rounds compare. Write any model change in TREND.md and in the reflection.
 
