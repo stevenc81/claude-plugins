@@ -59,7 +59,7 @@ The second choice is the best model of another vendor, so that a job can move on
 | Math | Codex gpt-6.1-sol, max | Claude Opus 5.5, high | Medium |
 | Scientific or data research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.2-astra, high | Medium |
 | Analysis, reports, documents | Claude Sonnet 5.5, max | Gemini 4 Neon, xhigh | Low |
-| Judgment, planning, critique | Gemini 4 Neon, high | Claude Opus 5.5, high | Low |
+| Judgment, planning, critique | Gemini 4 Neon, high | Claude Fable 5.2, max | Low |
 | Web research and fact check | Codex gpt-6.1-sol, max, with `--search` | Claude Opus 5.5, medium | Low |
 | Long documents or code over 100k tokens | Claude Opus 5.5, high | Codex gpt-6.1-sol, high | No source |
 | Video or audio input | Gemini 4 Hydrogen, medium. For long or dense video: high. | None | No source |
@@ -169,7 +169,7 @@ These steps stop a Codex or `antigravity` job.
 ## Results and retries
 
 1. Check each result. A job is done only when its output exists, is not empty, and meets the "done" of its brief. Codex and `antigravity`: the call exits 0, and the `-o` file of the attempt is not empty. With `--output-schema`, the file must also parse as JSON and fit the schema: neither CLI guarantees it. `/gemini:ask`: exit 0 and a non-empty answer (the text, the JSON with `--schema`, or the `[image]` lines with `--image-out`). It is not done if an ask has a `[note]` line that says the answer was cut off or compacted, unless the job accepts a partial answer. Claude: if a result ends with `[result truncated`, ask the teammate to send the full report as item 4 in "Teammate prompts" says. A job that ended and is not done has failed.
-2. If a vendor stops a job on a usage limit, move the job to its next model at once. Never wait for the limit to reset. If the next model has no quota either, move the job to the best model of its row, or of the nearest row, on a vendor that still has quota, also if the job then loses its vendor independence. A `/gemini:*` command that fails with "agy has no quota left", or an `antigravity` call that exits 3, has stopped on a usage limit.
+2. If a vendor stops a job on a usage limit, move the job to its next model at once. Never wait for the limit to reset. If the next model has no quota either, move the job to the best model of its row, or of the nearest row, on a vendor that still has quota and can do the job, also if the job then loses its vendor independence. If no such model exists, such as for video when Gemini has no quota, it is a safety stop. A `/gemini:*` command that fails with "agy has no quota left", or an `antigravity` call that exits 3, has stopped on a usage limit.
 3. If a job fails for another reason, such as a crash, a timeout, bad output or a failed check, and it is not a safety stop (see "Safety stops"), retry it once. If the retry also fails, move the job to its next model. Do not retry on the next model.
 4. A job's next model is the one in its plan row. Pick it from the job's row in "Pick the model": the model that the job does not use, unless its vendor did the work that the job checks ("Pick the model" rule 3). Except on a usage limit (rule 2), if a job must move to its next model and has none, or the next model also fails, it is a safety stop (see "Safety stops"), unless a calling skill names a recovery. Before a retry or a move, if the job changes files or other systems, check what the failed attempt changed, and say it in the new brief.
 
