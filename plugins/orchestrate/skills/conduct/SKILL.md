@@ -31,40 +31,26 @@ If the user's answer would change the work and you cannot find it yourself, ask 
 
 ## Pick the model
 
-1. Find the row that matches the job. Use the first choice, at the effort in the table.
-2. Pick another model from the table, or another effort, when the job needs it. Examples: the job mixes two rows, or a teammate already holds the context. Write the reason in the plan.
+1. Find the row that matches the job. If no row fits, use the nearest row. Use the first choice, at the effort in the table.
+2. Pick another model from the table, or another effort, when the job needs it. Examples: the job mixes two rows, a teammate already holds the context, or the input is too long for the model (`evidence.md`, "Long context and media"). Check that the next model can hold the input too. Write the reason in the plan.
 3. For an independent check or a critic, use the first model in the check's own row (such as "Debugging, root cause, code review") whose vendor differs from the vendor that did the work.
-4. Split the work by strength, not evenly.
-5. If no row fits, use the nearest row.
-6. A row that says "no clear winner" or "No source" names the model whose tools fit the usual job. If the job needs other tools, pick by tools. Claude teammates have the Claude Code tools, but a specialist has no MCP tools. Codex reads any file and runs code. Gemini searches the web and reads the files and folders you pass to it, but its own tools cannot open web pages (gemini plugin README, "`/gemini:ask`"). On the ask route, Gemini runs no code or commands. On the exec route, Gemini runs code and commands in a sandbox, and with the network key a command can open web pages (antigravity plugin `docs/design.md`, section 5, "What a command can do").
-7. If a job fails, follow "Results and retries".
+4. If the job needs tools that the row's model lacks, pick by tools. Claude teammates have the Claude Code tools, but a specialist has no MCP tools. Codex reads any file and runs code. Gemini searches the web and reads the files and folders you pass to it, but its own tools cannot open web pages (gemini plugin README, "`/gemini:ask`"). On the ask route, Gemini runs no code or commands. On the exec route, Gemini runs code and commands in a sandbox, and with the network key a command can open web pages (antigravity plugin `docs/design.md`, section 5, "What a command can do").
+5. If a job fails, follow "Results and retries".
 
-The table uses only the sources in `evidence.md`, "Sources used". A primary source decides a row. Secondary sources decide a row only when it has no primary source. They also rank a model that the row's deciding board does not list. Confidence:
+On most rows, no board separates the first choice from the second, so the order is a default, not a proven ranking. "Why each choice" in `evidence.md` gives the reason for each row, and names the rows where a board shows a lead.
 
-- High: a primary source puts the first choice ahead of the second choice, and the intervals do not overlap.
-- Medium: a primary source, but the top models tie, or the source does not list the second choice.
-- Low: secondary sources only.
-- No source: no source passed the tests. The row follows the tools (rule 6).
+The second choice is on another vendor, so that a job can move on when one vendor's usage limit runs out. A row where no other vendor can do the job says "None".
 
-In a tie, the first choice has the best score. If the row's boards disagree on the best score, the board that measures the job most directly decides, and "Why each choice" in `evidence.md` names it. If no board is closer to the job than the others, the row says "no clear winner". Exception: if one model is in the top tie on every board of the row, it is first.
-
-The second choice is the best model of another vendor, so that a job can move on when one vendor's usage limit runs out. A row where no other vendor can do the job says "None".
-
-| Job | First choice | Second choice | Confidence |
-|---|---|---|---|
-| Coding and refactoring | Claude Fable 5.2, high | Codex gpt-6.2-astra, xhigh | Low |
-| Shell, infra and deploy work | Claude Opus 5.5, max | Codex gpt-6.1-terra, max | Low |
-| Debugging, root cause, code review | Codex gpt-6.2-astra, max | Gemini 4 Neon, xhigh | Low. Code review: no source, so it follows Bug Hunt. |
-| Front-end and web UI | Claude Fable 5.2, xhigh | Gemini 4 Neon, xhigh | Low |
-| Math | Codex gpt-6.1-sol, max | Claude Opus 5.5, high | Medium |
-| Scientific or data research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.2-astra, high | Medium |
-| Analysis, reports, documents | Claude Sonnet 5.5, max | Gemini 4 Neon, xhigh | Low |
-| Judgment, planning, critique | Gemini 4 Neon, high | Claude Fable 5.2, max | Low |
-| Web research and fact check | Codex gpt-6.1-sol, max, with `--search` | Claude Opus 5.5, medium | Low |
-| Long documents or code over 100k tokens | Claude Opus 5.5, high | Codex gpt-6.1-sol, high | No source |
-| Video or audio input | Gemini 4 Hydrogen, medium. For long or dense video: high. | None | No source |
-| Bulk simple work: extraction, classification, short summaries | Claude Haiku 5.5, low. Use medium for several steps. | Gemini 4 Hydrogen, low. Use medium for several steps. | No source |
-| Speed-critical short answers | Claude Haiku 5.5, low | Gemini 4 Hydrogen, low | Low |
+| Job | First choice | Second choice |
+|---|---|---|
+| Coding, shell and deploy work, front-end, research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.2-astra, high |
+| Debugging, root cause, code review | Codex gpt-6.2-astra, high | Gemini 4 Neon, xhigh |
+| Math | Codex gpt-6.1-sol, max | Claude Opus 5.5, high |
+| Analysis, reports, documents | Claude Opus 5.5, max | Gemini 4 Neon, xhigh |
+| Judgment, planning, critique | Gemini 4 Neon, high | Claude Fable 5.2, high |
+| Web research and fact check | Codex gpt-6.1-sol, max, with `--search` | Claude Opus 5.5, medium |
+| Video or audio input | Gemini 4 Neon, high | None |
+| Bulk simple work and speed-critical short answers: extraction, classification, short summaries | Claude Haiku 5.5, low. Use medium for several steps. | Gemini 4 Hydrogen, low. Use medium for several steps. |
 
 Images and screenshots: use the model that already does the job. Gemini ("How to call each vendor") and Codex (its image tool, with `-s workspace-write`) make images.
 
@@ -74,28 +60,18 @@ Use only the models in this section, each through its own vendor's tool (see "Ho
 
 ## Effort
 
-The table sets the effort for each job: the effort at which the deciding board measured the model. Higher effort adds wait time fast. Change the effort only for these reasons, for a reason written in the plan ("Pick the model" rule 2), and in "Low-cost mode". Never go below low:
+The table sets the effort for each job. Change it only for a reason written in the plan ("Pick the model" rule 2), in "Low-cost mode", or for these rules. Never go below low.
 
-- Claude:
-  - If a job will run over 30 minutes, raise it to xhigh if it is lower. Anthropic advises this.
-  - Do not raise a job to max, except where the table sets max, or to retry a job that failed at xhigh.
-- Codex:
-  - Use ultra only for work that splits into independent parts. No test shows that it helps the GPT-6 models.
-  - Always run gpt-6.1-terra at max: also when speed matters, and in "Low-cost mode". On Bug Hunt Bench, it fixes far fewer bugs at xhigh and below (evidence.md, "Bug Hunt Bench").
-- Gemini:
-  - Neon loses bugs at each step below xhigh. Do not use low on Neon for hard work.
-  - Never run Hydrogen below medium for speech in video, also when speed matters (gemini plugin README, "Media").
-- On any vendor, if speed matters more than quality, lower the effort by one step.
+- Claude: if a job will run over 30 minutes, raise it to xhigh if it is lower. Anthropic advises this. Raise a job to max only where the table sets max, or to retry a job that failed at xhigh.
+- Codex: use ultra only for work that splits into independent parts. No test shows that it helps the GPT-6 models.
+- Gemini: never run Hydrogen below medium for speech in video. At low, it lost the last spoken word of a video (gemini plugin README, "Media").
+- If speed matters more than quality, lower the effort by one step. Speed and "Low-cost mode" together lower an effort by one step at most.
 
 ## Low-cost mode
 
-Use low-cost mode only when the user asks for it, for one vendor or for all. Write it in the plan. It stays on until the user ends it. Apply it once to each model choice on that vendor, after the other rules, also to a next model and to the checks in "Checking a thesis". A retry keeps the changed choice. Low-cost mode keeps the vendor:
+Use low-cost mode only when the user asks for it, for one vendor or for all. Write it in the plan. It stays on until the user ends it. Apply it once to each model choice on that vendor, after the other rules, also to a next model and to the checks in "Checking a thesis". A retry keeps the changed choice.
 
-- Claude: lower the effort by one step. Leave a job at low as it is.
-- Codex: leave gpt-6.1-terra as it is (see "Effort"). Else, lower the effort by one step. Leave a job at low as it is.
-- Gemini: lower Neon by one step. Leave Hydrogen as it is.
-
-The reasons are in `evidence.md`, "Plans, quotas and prices".
+Low-cost mode keeps the vendor and the model, and lowers the effort by one step. A job at low stays at low, and the "Effort" rules still apply. The costs, and what the lower step loses, are in `evidence.md`, "Plans, quotas and prices".
 
 ## Teammate prompts
 
@@ -111,7 +87,7 @@ A new teammate does not see this conversation. Start every teammate prompt with 
 
 ## How to call each vendor
 
-- Claude: the Agent tool. Set both `model` (`opus`, `sonnet`, `haiku` or `fable`) and `effort` (low, medium, high, xhigh, max). If the specialists plugin is installed, follow its `delegate` skill to pick or create the specialist. Two specialists of one area that run at the same time can overwrite each other's memory: tell all but one of them in the brief not to write memory.
+- Claude: the Agent tool. Set both `model` (`opus`, `haiku` or `fable`) and `effort` (low, medium, high, xhigh, max). If the specialists plugin is installed, follow its `delegate` skill to pick or create the specialist. Two specialists of one area that run at the same time can overwrite each other's memory: tell all but one of them in the brief not to write memory.
 - Codex, one job: only the conductor runs Codex (item 6 in "Teammate prompts"). In one Bash call, with the Bash tool's `run_in_background: true`, run `ps -o pgid=,lstart= -p $$ > '<temp>/<job>/pgid'; tee '<temp>/<job>/prompt.md' <<'<end>' | codex exec --skip-git-repo-check --json -C '<project>' -s <sandbox> -m <model> -c model_reasoning_effort=<effort> -o '<temp>/<job>/out.md' - > '<temp>/<job>/out.jsonl'`, then the prompt, then `<end>` on its own line. `tee` saves the prompt and gives Codex the same bytes. The `pgid` file holds the call's process group and the start time of its leader, the shell, for "Stop a job". `out.md` gets only the final answer. The efforts are low, medium, high, xhigh, max and ultra.
   - Make a new folder for each attempt: `<temp>/<job>/` for the first, then `<temp>/<job>-2/`, and so on. Keep all its files there. `<end>` is `EOF_` and 8 random capitals or digits, new for each call, and no line of the prompt may equal it. The quoted `<<'<end>'` keeps quotes, `$(...)` and backticks in the prompt from running in the shell. Never put the prompt in the command's arguments. Single-quote each path in a command, as shown, and write each `'` inside a path as `'\''`.
   - For a JSON answer, add `--output-schema '<temp>/<job>/schema.json'`.
@@ -207,19 +183,14 @@ The watchdog solves one problem: the conductor stops before the work is finished
 
 Do this only when the user asks. The full findings of the last refresh are not kept.
 
-1. Read numbers only from the sources in `evidence.md`, "Sources used". Read each source as its row says. Do not add, drop or re-score a source unless the user asks.
-2. If a used source shows a sign that it now fails one of the tests in step 5, such as a new sponsor or no more intervals, tell the user. Change its verdict only if the user agrees.
-3. Read the numbers with two readers, one on Claude and one on Codex: Gemini cannot open web pages ("Pick the model" rule 6). Test the tools locally.
-4. When the readers disagree, check the fact yourself. Before a quote changes a verdict or a row, find the quote on the page yourself: a reader once quoted a sentence that the page does not have.
-5. To add a source, when the user asks, score it against these 5 tests. A company with several boards counts as one source, but a board can differ from the rest.
-   1. Independence: the operator does not sell a model in the table, does not rank its own product, and is not paid by a model maker to test its models or for evaluation, data or training work. A paid test fails, also when no lab is named.
-   2. Same setup: the operator runs the tests itself, with a disclosed setup chosen by one rule for every model. "The same harness for all" and "each model in its own vendor's CLI" both pass. Scores that model makers submit, or that are copied from other boards, fail.
-   3. Repeat runs: each score comes from at least 3 runs, or has a published error range.
-   4. Private or new questions: the questions are private, held back, or newer than the models. A fully public, fixed set fails.
-   5. No large audit errors: no independent audit found scoring or answer errors in 20% or more of the tasks.
-6. A source that passes all 5 tests is primary. A source that fails 1 is secondary. A source that fails 2 or more is not used. A source that lists none of the table's models, or only one, cannot decide a row. Put the source in "Sources used" or "Sources not used", with the reason and how to read it.
-7. Replace each table of numbers in `evidence.md`, and set the check date at its top. For what the vendors' docs may supply, see `evidence.md`, "Sources used".
-8. Update the "Pick the model" table, the reasons in `evidence.md`, and the other rules that the new facts change.
+1. Read numbers only from the boards in `evidence.md`, "Sources used", as each row there says. Use two readers, one on Claude and one on Codex: Gemini cannot open web pages ("Pick the model" rule 4). Test the tools locally.
+2. When the readers disagree, check the fact yourself. Before a quote changes a row or a board's status, find the quote on the page yourself: a reader once quoted a sentence that the page does not have.
+3. Compare two models by their 95% intervals, or by the ranges of 3 or more runs. If these overlap, the models tie. If not, one leads. A board with neither shows no lead.
+4. Change a model in a row only when a board shows a lead over it, or when its vendor drops it. A tie never changes a row. A board changes only the job that it measures: if that job shares a row, give it its own row. Set each effort to the lowest effort that the row's board shows in the model's own top tie. If the board measured one effort, use that one. If the board shows no such tie, keep the effort. If no board measures the job, follow the vendor's advice.
+5. Add or drop a board only when the user asks. If a used board shows a sign that it now fails a test, such as a new sponsor, tell the user. A board can decide a row only if it measures the row's job, lists models of two or more vendors in the table, and passes these 2 tests:
+   1. Own runs: the operator runs every model itself, with one disclosed setup rule for all. "The same harness for all" and "each model in its own vendor's CLI" both pass. If the setup differs between rows, compare only rows with the same setup. Scores that model makers submit, or that are copied from other boards, fail. A board that a model maker runs or funds fails, and so does a board that ranks its operator's own product. Write the operator's other paid work for labs in its row.
+   2. Sound questions: the questions are private, held back, or newer than the model, and no independent audit found errors in 20% or more of the tasks. A model released after a contest fails this test on that contest.
+6. Replace the numbers in `evidence.md`, and set the check date at its top. Update the table, the reasons in `evidence.md`, and the other rules that the new facts change.
 
 ## Files
 
