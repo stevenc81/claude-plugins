@@ -92,8 +92,11 @@ const anyCaseRegex = (name) => [...name].map((c) => (c === "." ? "\\." : /[a-z]/
  * policy.mjs). `userTmp` is the parent of the real user temp folder. Rule 3,
  * the limit of reads to the roots, is only in an untrusted run; the default is
  * untrusted, so that a caller that forgets the option gets the stricter profile.
+ * Rule 3 leaves Claude Code's `rm` guard readable: a script that comes first on
+ * `PATH`, so without it `rm` fails.
  */
-export function profileText({ readRoots, writeRoots, hidden, guarded, files, scratch }, { userTmp, network = false, untrusted = true }) {
+export function profileText({ readRoots, writeRoots, hidden, guarded, files, scratch, env = {} }, { userTmp, network = false, untrusted = true }) {
+  const rmGuards = [...new Set((env.PATH ?? "").split(":"))].filter((dir) => /^\/.*\/\.claude\/rm-guard\/[^/]+$/.test(dir));
   const lines = [
     "(version 1)",
     "(allow default)",
@@ -103,7 +106,8 @@ export function profileText({ readRoots, writeRoots, hidden, guarded, files, scr
     ...(untrusted
       ? [
           `(deny file-read-data file-read-xattr (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "${userTmp}"))`,
-          `(allow file-read* file-read-data file-read-xattr ${subpaths(readRoots)})`
+          `(allow file-read* file-read-data file-read-xattr ${subpaths(readRoots)})`,
+          ...rmGuards.map((dir) => `(allow file-read-data (literal "${dir}/rm"))`)
         ]
       : []),
     `(deny file-read-data file-read-xattr file-write* ${subpaths(hidden)})`,

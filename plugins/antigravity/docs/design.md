@@ -207,7 +207,7 @@ In both modes, `agy` runs in the run folder with the gate as its `PreToolUse` ho
 
 1. Allow all, then close the network unless the network key is on.
 2. Close all writes. Open `/dev/null`, `/dev/tty`, `/dev/dtracehelper`, `/dev/fd/` and each write root.
-3. Only in an untrusted run: close the contents and the extended attributes of files (`file-read-data`, `file-read-xattr`) under `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp` and `<USERTMP>`. Open them in each read root. With `file-read*`, `getcwd`, `git` and `venv` broke under `~/repos`, so `stat` and `listxattr` work everywhere (risk 7). An allow rule for reads must name `file-read-data` too.
+3. Only in an untrusted run: close the contents and the extended attributes of files (`file-read-data`, `file-read-xattr`) under `/Users`, `/Volumes`, `/private/tmp`, `/private/var/tmp` and `<USERTMP>`. Open them in each read root. With `file-read*`, `getcwd`, `git` and `venv` broke under `~/repos`, so `stat` and `listxattr` work everywhere (risk 7). An allow rule for reads must name `file-read-data` too. One more file opens to reads: Claude Code puts its own `rm` first on `PATH`, a script in `~/.claude/rm-guard/<id>/` that refuses to delete folders such as the home folder. Without the read, every `rm` fails. The script stays in use, and the rule opens no write.
 4. Close the hidden folders to reads and writes. Open `files/` and the scratch folder to reads, and the scratch folder to writes.
 5. Close the guarded paths to writes, and close the rename and removal of each folder above a guarded path that is a write root or lies in one (rule 5).
 6. Close writes to each config folder, in any letter case, at any depth.
@@ -220,7 +220,7 @@ Each root goes in as `(subpath "<real path>")`.
 | A command can | `read-only` | `workspace-write` |
 |---|---|---|
 | Read the roots, `files/` and its scratch folder | yes | yes |
-| Read the contents or extended attributes of files under `/Users` (which holds `~`), `/Volumes`, `/private/tmp`, `/private/var/tmp` or `<USERTMP>`, outside the roots | yes; no in an untrusted run | yes; no in an untrusted run |
+| Read the contents or extended attributes of files under `/Users` (which holds `~`), `/Volumes`, `/private/tmp`, `/private/var/tmp` or `<USERTMP>`, outside the roots | yes; in an untrusted run only the `rm` guard ("The profile", rule 3) | yes; in an untrusted run only the `rm` guard ("The profile", rule 3) |
 | Read any other path, such as `/usr`, `/opt/homebrew`, `/Applications`, `/Library` and `/etc` | yes | yes |
 | Read the state root, other than `files/` and its scratch folder, or `~/.gemini`, also inside a root | no | no |
 | Write the write roots | no | yes |
@@ -363,7 +363,6 @@ The commands are in the README, "Development".
 - The acceptance tests and the CLI unit tests keep their state root in `/private/tmp` by default, outside `<USERTMP>`: `agy` applied the gate's `Cwd` only for a run folder under `$TMPDIR`, and that once hid a bug (section 5, "The wrapper"). The acceptance tests refuse an `ANTIGRAVITY_COMPANION_HOME` inside `<USERTMP>`. The probe runs no `agy`, so its state lives in the user temp folder.
 - Of the file tools, the live cases call only `read_file`, `write_file` and `edit_file`: the tested headless `agy` offered the model no other file tool. Unit tests cover the gate rules for the others.
 - MCP has no live case: it would need a change to the user's global `agy` config. Unit tests cover it.
-- Claude Code can put its own `rm` first on `PATH`, from `~/.claude/rm-guard`. An untrusted run cannot read that folder, so `rm` fails there. Started from such a session, the probe fails 9 checks and case A9 fails 1, all on `rm` (2026-12-17). Run them from a plain terminal.
 - A usage limit cannot be forced. Unit tests cover exit 3 with GP's error texts.
 
 ## 9. Risks and facts not checked
