@@ -2,7 +2,7 @@
 
 This file is the single source of truth for the plugin. It states each rule and guarantee that the caller or the security depends on, once, with the reason for it. Small details, such as timeouts, buffer sizes, retry delays, lists of names or extensions, and messages, live in the code. [README.md](../README.md) has the requirements, the install steps, one example and the development commands.
 
-Purpose: the plugin lets the conduct skill of the orchestrate plugin run Gemini jobs as it runs Codex jobs, with commands in a sandbox. It changes nothing in `plugins/gemini`. The plugin is tested with `agy` 1.5.20 on macOS 27.2.
+Purpose: the plugin lets the conduct skill of the orchestrate plugin run Gemini jobs as it runs Codex jobs, with commands in a sandbox. It changes nothing in `plugins/gemini`. The plugin is tested with `agy` 1.5.32 on macOS 27.2.1.
 
 ## 0. Sources and terms
 
@@ -363,6 +363,7 @@ The commands are in the README, "Development".
 - The acceptance tests and the CLI unit tests keep their state root in `/private/tmp` by default, outside `<USERTMP>`: `agy` applied the gate's `Cwd` only for a run folder under `$TMPDIR`, and that once hid a bug (section 5, "The wrapper"). The acceptance tests refuse an `ANTIGRAVITY_COMPANION_HOME` inside `<USERTMP>`. The probe runs no `agy`, so its state lives in the user temp folder.
 - Of the file tools, the live cases call only `read_file`, `write_file` and `edit_file`: the tested headless `agy` offered the model no other file tool. Unit tests cover the gate rules for the others.
 - MCP has no live case: it would need a change to the user's global `agy` config. Unit tests cover it.
+- Claude Code can put its own `rm` first on `PATH`, from `~/.claude/rm-guard`. An untrusted run cannot read that folder, so `rm` fails there. Started from such a session, the probe fails 9 checks and case A9 fails 1, all on `rm` (2026-12-17). Run them from a plain terminal.
 - A usage limit cannot be forced. Unit tests cover exit 3 with GP's error texts.
 
 ## 9. Risks and facts not checked

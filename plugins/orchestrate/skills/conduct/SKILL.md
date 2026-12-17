@@ -43,10 +43,11 @@ The second choice is on another vendor, so that a job can move on when one vendo
 
 | Job | First choice | Second choice |
 |---|---|---|
-| Coding, shell and deploy work, front-end, research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.2-astra, high |
-| Debugging, root cause, code review | Codex gpt-6.2-astra, high | Gemini 4 Neon, xhigh |
+| Coding, shell and deploy work, research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.3-astra, xhigh |
+| Front-end | Codex gpt-6.3-astra, max | Claude Fable 5.2, xhigh |
+| Debugging, root cause, code review | Codex gpt-6.3-astra, xhigh | Gemini 4 Neon, high |
 | Math | Codex gpt-6.1-sol, max | Claude Opus 5.5, high |
-| Analysis, reports, documents | Claude Opus 5.5, max | Gemini 4 Neon, xhigh |
+| Analysis, reports, documents | Claude Opus 5.5, max | Codex gpt-6.3-astra, max |
 | Judgment, planning, critique | Gemini 4 Neon, high | Claude Fable 5.2, high |
 | Web research and fact check | Codex gpt-6.1-sol, max, with `--search` | Claude Opus 5.5, medium |
 | Video or audio input | Gemini 4 Neon, high | None |
@@ -181,12 +182,12 @@ The watchdog solves one problem: the conductor stops before the work is finished
 
 ## Refresh the evidence
 
-Do this only when the user asks. The full findings of the last refresh are not kept.
+Do this only when the user asks.
 
 1. Read numbers only from the boards in `evidence.md`, "Sources used", as each row there says. Use two readers, one on Claude and one on Codex: Gemini cannot open web pages ("Pick the model" rule 4). Test the tools locally.
 2. When the readers disagree, check the fact yourself. Before a quote changes a row or a board's status, find the quote on the page yourself: a reader once quoted a sentence that the page does not have.
 3. Compare two models by their 95% intervals, or by the ranges of 3 or more runs. If these overlap, the models tie. If not, one leads. A board with neither shows no lead.
-4. Change a model in a row only when a board shows a lead over it, or when its vendor drops it. A tie never changes a row. A board changes only the job that it measures: if that job shares a row, give it its own row. Set each effort to the lowest effort that the row's board shows in the model's own top tie. If the board measured one effort, use that one. If the board shows no such tie, keep the effort. If no board measures the job, follow the vendor's advice.
+4. Change a model in a row only when a board shows a lead over it, or when its vendor drops it. A tie changes a row only if that removes a model from the table. A board changes only the job that it measures: if that job shares a row, give it its own row. Set each effort to the lowest effort that the row's board shows in the model's own top tie. If the board measured one effort, use that one. If the board shows no such tie, keep the model's effort. If no board measures the job, follow the vendor's advice. If a choice is still open, as for a model that is new to the row, use its effort in the row of the nearest measured job.
 5. Add or drop a board only when the user asks. If a used board shows a sign that it now fails a test, such as a new sponsor, tell the user. A board can decide a row only if it measures the row's job, lists models of two or more vendors in the table, and passes these 2 tests:
    1. Own runs: the operator runs every model itself, with one disclosed setup rule for all. "The same harness for all" and "each model in its own vendor's CLI" both pass. If the setup differs between rows, compare only rows with the same setup. Scores that model makers submit, or that are copied from other boards, fail. A board that a model maker runs or funds fails, and so does a board that ranks its operator's own product. Write the operator's other paid work for labs in its row.
    2. Sound questions: the questions are private, held back, or newer than the model, and no independent audit found errors in 20% or more of the tasks. A model released after a contest fails this test on that contest.
