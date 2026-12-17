@@ -67,6 +67,16 @@ test("rule 3 (the deny of reads under /Users, /Volumes and the temp folders, and
   assert.ok(trusted.includes("(deny file-read-data file-read-xattr file-write* (subpath \"/Users/me/.antigravity-companion\""), "the hidden folders stay closed");
 });
 
+test("an untrusted profile opens only the rm file of Claude Code's guard on PATH, for reads, before the hidden folders close", () => {
+  const guard = "/Users/me/.claude/rm-guard/0a1b";
+  const env = { PATH: `${guard}:/Users/me/.local/bin:/Users/me/.claude/rm-guard:${guard}/sub:rm-guard/x:${guard}:/bin` };
+  const without = profileText(policy(), { userTmp: USER_TMP }).split("\n");
+  const lines = profileText(policy({ env }), { userTmp: USER_TMP }).split("\n");
+  assert.deepEqual(lines, without.toSpliced(7, 0, `(allow file-read-data (literal "${guard}/rm"))`));
+  const trusted = { userTmp: USER_TMP, untrusted: false };
+  assert.equal(profileText(policy({ env }), trusted), profileText(policy(), trusted), "a trusted run reads it already");
+});
+
 test("the workspace-write profile adds each write root to the write rule; the read rule has each read root, write roots included", () => {
   const text = profileText(policy({ readRoots: ["/Users/me/my proj", "/data/in", "/Users/me/out"], writeRoots: ["/Users/me/my proj", "/Users/me/out"] }), {
     userTmp: USER_TMP
