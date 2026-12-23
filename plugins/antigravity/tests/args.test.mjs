@@ -44,13 +44,13 @@ test("the recipe line of conduct parses, with `-` last", () => {
 
 test("the follow-up line parses: access flags before `resume <thread_id>`, the other flags after", () => {
   const options = parseArgs(
-    ["exec", "-C", "/p", "-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", "/t/job", "--read-root", "/in", "resume", THREAD, "--skip-git-repo-check", "--json", "-m", "gemini-4-hydrogen", "-c", "model_reasoning_effort=low", "-o", "/t/out-2.md", "-"]
+    ["exec", "-C", "/p", "-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", "/t/job", "--read-root", "/in", "resume", THREAD, "--skip-git-repo-check", "--json", "-m", "gemini-helium", "-c", "model_reasoning_effort=low", "-o", "/t/out-2.md", "-"]
   );
   assert.equal(options.threadId, THREAD);
   assert.equal(options.network, true);
   assert.deepEqual(options.addDirs, ["/t/job"]);
   assert.deepEqual(options.readRoots, ["/in"]);
-  assert.equal(options.model, "gemini-4-hydrogen-low");
+  assert.equal(options.model, "gemini-helium-low");
   assert.equal(exec("resume", "abc").mode, "read-only", "without -s, a follow-up is read-only");
 });
 

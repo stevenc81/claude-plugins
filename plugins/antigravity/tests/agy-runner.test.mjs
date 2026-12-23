@@ -95,7 +95,7 @@ test("the agy command line: the model, each root, the stream flags, the settings
   const result = await runTurn({
     prompt: "ping",
     cwd: "/state/runs/r1",
-    model: "gemini-4-hydrogen-medium",
+    model: "gemini-helium-medium",
     addDirs: ["/my proj", "/read root"],
     settings: { agentMode: "", permissions: { allow: ["command(/usr/bin/sandbox-exec)", "write_file(/my proj)"] } },
     spawnFn: (cmd, args, opts) => {
@@ -105,7 +105,7 @@ test("the agy command line: the model, each root, the stream flags, the settings
   });
   assert.equal(captured.cmd, "agy");
   assert.deepEqual(captured.args, [
-    "--model=gemini-4-hydrogen-medium",
+    "--model=gemini-helium-medium",
     "--add-dir=/my proj",
     "--add-dir=/read root",
     "--input-format=stream-json",

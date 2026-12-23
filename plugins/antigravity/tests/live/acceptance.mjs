@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Live acceptance tests of `antigravity exec` (design, section 8): cases A8 to
 // A15, A22, A24 and A31 to A33. Each case makes real agy runs on
-// gemini-4-hydrogen-low, and says how many turns it runs.
+// gemini-helium-low, and says how many turns it runs.
 //
 // Usage: node tests/live/acceptance.mjs <case>...     for example: A8 A24
 //        node tests/live/acceptance.mjs all
@@ -30,7 +30,7 @@ import { shellQuote as q } from "../../scripts/lib/sandbox.mjs";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BIN = path.join(PLUGIN_ROOT, "bin", "antigravity");
-const MODEL = ["-m", "gemini-4-hydrogen", "-c", "model_reasoning_effort=low"];
+const MODEL = ["-m", "gemini-helium", "-c", "model_reasoning_effort=low"];
 const RUN_LIMIT_MS = 15 * 60 * 1000;
 // The CLI's own helper, so that HOME is spelled as the CLI spells the HOME of a trusted run.
 const HOME = realPath(os.homedir());

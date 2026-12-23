@@ -221,7 +221,7 @@ function copyRegularFile(file, dest, label) {
 // (`-high`) is part of the slug; agy also has a separate `--effort` flag we do
 // not use. Keep these in sync with `agy models`; `/gemini:setup` checks them.
 export const PRIMARY_REVIEW_MODEL = "gemini-4-neon-high";
-export const DEFAULT_ASK_MODEL = "gemini-4-hydrogen-medium";
+export const DEFAULT_ASK_MODEL = "gemini-helium-medium";
 
 let runReviewImpl = realRunReview;
 /** Test-only hook: swap the transport so unit tests don't spawn agy. */

@@ -77,7 +77,7 @@ Grammar: `antigravity [--search] exec <arguments>`. The arguments are the flags 
 | `--read-root <dir>` | One more read root. May repeat |
 | `--untrusted` | The run is untrusted (section 5, "Modes"). `--search` makes it untrusted too |
 | `-c sandbox_workspace_write.network_access=true` | Commands get network. Only with `workspace-write`. The only value is `true` |
-| `-m <family>` | The model family: a model ID of `agy models` without its effort, such as `gemini-4-hydrogen`. Default `gemini-4-neon` |
+| `-m <family>` | The model family: a model ID of `agy models` without its effort, such as `gemini-helium`. Default `gemini-4-neon` |
 | `-c model_reasoning_effort=<effort>` | The effort. Default `high`. Conduct uses `low`, `medium`, `high` and `xhigh` |
 | `-o <file>` | Required. Gets the answer ("Output") |
 | `--output-schema <file>` | A JSON Schema for the answer. The file must parse as JSON. `agy` gets it as `--json-schema`. The CLI does not check the answer against it: the caller does (CD "Results and retries" rule 1) |
@@ -359,7 +359,7 @@ The commands are in the README, "Development".
 
 - No unit test needs `agy`: the runner takes a fake spawn function, and the CLI tests run `bin/antigravity` with `tests/fake-agy.mjs` as `agy` on `PATH`.
 - `tests/live/sandbox-probe.mjs` checks each row of section 5, "What a command can do", with `sandbox-exec` directly. It checks every row in an untrusted run, and the rows that differ in a trusted run also in a trusted run. It needs macOS and no `agy`. It never prints the clipboard: it checks only that a command reads none of it.
-- `tests/live/acceptance.mjs` runs the live cases on `gemini-4-hydrogen-low`. Each case states its turns and its pass rule in the code. A case checks that a command in a trusted run reads a file under `~` outside the roots, and that one in an untrusted run cannot.
+- `tests/live/acceptance.mjs` runs the live cases on `gemini-helium-low`. Each case states its turns and its pass rule in the code. A case checks that a command in a trusted run reads a file under `~` outside the roots, and that one in an untrusted run cannot.
 - The acceptance tests and the CLI unit tests keep their state root in `/private/tmp` by default, outside `<USERTMP>`: `agy` applied the gate's `Cwd` only for a run folder under `$TMPDIR`, and that once hid a bug (section 5, "The wrapper"). The acceptance tests refuse an `ANTIGRAVITY_COMPANION_HOME` inside `<USERTMP>`. The probe runs no `agy`, so its state lives in the user temp folder.
 - Of the file tools, the live cases call only `read_file`, `write_file` and `edit_file`: the tested headless `agy` offered the model no other file tool. Unit tests cover the gate rules for the others.
 - MCP has no live case: it would need a change to the user's global `agy` config. Unit tests cover it.

@@ -32,7 +32,7 @@ function captureStdout(fn) {
 // Synthetic `agy models` output (TSV id<TAB>display name): the two rows the model check needs.
 const MODELS_TSV = [
   "gemini-4-neon-high\tGemini 4 Neon (High)",
-  "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+  "gemini-helium-medium\tGemini Helium (Medium)",
   ""
 ].join("\n");
 
@@ -232,7 +232,7 @@ test("setup --json includes promptOk, modelStatus, per-model results and quota",
   assert.equal(parsed.modelStatus, "ok");
   assert.deepEqual(parsed.models.primary, { model: PRIMARY_REVIEW_MODEL, ok: true });
   assert.deepEqual(Object.keys(parsed.models), ["primary", "ask"]);
-  assert.deepEqual(parsed.models.ask, { model: "gemini-4-hydrogen-medium", ok: true });
+  assert.deepEqual(parsed.models.ask, { model: "gemini-helium-medium", ok: true });
   assert.deepEqual(parsed.quota, {
     weekly: { remainingPercent: 97, resetTime: "2026-10-11T07:37:02Z" },
     fiveHour: { remainingPercent: 99, resetTime: "2026-10-10T16:44:37Z" }
@@ -260,17 +260,17 @@ test("setup shows quota and model check even when the canary fails on auth", asy
 test("setup model check is degraded, not FAILED, when only the ask default model is missing", async () => {
   setRunReviewForTest(canaryOk);
   setRunCommandForTest(
-    fakeCommands({ models: MODELS_TSV.replace(/^gemini-4-hydrogen-medium\t.*\n/m, "") })
+    fakeCommands({ models: MODELS_TSV.replace(/^gemini-helium-medium\t.*\n/m, "") })
   );
   const { out, exitCode, line } = await runSetup();
-  assert.match(line("Model check:"), /^Model check:   degraded, .*\/gemini:ask default 'gemini-4-hydrogen-medium' is not listed/);
+  assert.match(line("Model check:"), /^Model check:   degraded, .*\/gemini:ask default 'gemini-helium-medium' is not listed/);
   assert.match(out, /Run `agy models`/);
   assert.doesNotMatch(out, /Ready\. Try/);
   assert.notEqual(exitCode, 1);
 
   const json = JSON.parse((await runSetup(["--json"])).out);
   assert.equal(json.modelStatus, "degraded");
-  assert.deepEqual(json.models.ask, { model: "gemini-4-hydrogen-medium", ok: false });
+  assert.deepEqual(json.models.ask, { model: "gemini-helium-medium", ok: false });
 });
 
 // Runs the hook the way agy does, from the hooks.json in the temp folder.

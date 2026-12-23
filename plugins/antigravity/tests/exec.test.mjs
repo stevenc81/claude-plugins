@@ -65,7 +65,7 @@ test("a turn: thread.started first, agy's events as they are, turn.completed las
   const { project, home, job, stateRoot, cli, recorded } = setup(t, { steps, result: { response: "All good.\nTwo lines.\n" } });
   const out = path.join(job, "out.md");
   fs.chmodSync(stateRoot, 0o755);
-  const r = cli(["exec", "--skip-git-repo-check", "--json", "-C", project, "-s", "read-only", "-m", "gemini-4-hydrogen", "-c", "model_reasoning_effort=low", "-o", out, "-"]);
+  const r = cli(["exec", "--skip-git-repo-check", "--json", "-C", project, "-s", "read-only", "-m", "gemini-helium", "-c", "model_reasoning_effort=low", "-o", out, "-"]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, "");
   assert.deepEqual(JSON.parse(r.lines[0]), INIT());
@@ -80,7 +80,7 @@ test("a turn: thread.started first, agy's events as they are, turn.completed las
   const runDir = fs.realpathSync(cwd);
   assert.match(path.relative(fs.realpathSync(stateRoot), runDir), /^runs\/[0-9a-f]{16}$/, "agy runs in a run folder");
   assert.deepEqual(argv, [
-    "--model=gemini-4-hydrogen-low",
+    "--model=gemini-helium-low",
     `--add-dir=${project}`,
     "--input-format=stream-json",
     "--output-format=stream-json",
@@ -120,7 +120,7 @@ test("the recipe line of conduct runs as written, with antigravity found on PATH
   const { project, job, env } = setup(t);
   const prompt = `Line one with 'quotes', "double" and $(touch ${job}/INJECTED) and \`backticks\`.\nLine two.`;
   const script =
-    `ps -o pgid=,lstart= -p $$ > '${job}/pgid'; tee '${job}/prompt.md' <<'EOF_8K2JQ0ZT' | antigravity exec --skip-git-repo-check --json -C '${project}' -s read-only -m gemini-4-hydrogen -c model_reasoning_effort=low -o '${job}/out.md' - > '${job}/out.jsonl'\n` +
+    `ps -o pgid=,lstart= -p $$ > '${job}/pgid'; tee '${job}/prompt.md' <<'EOF_8K2JQ0ZT' | antigravity exec --skip-git-repo-check --json -C '${project}' -s read-only -m gemini-helium -c model_reasoning_effort=low -o '${job}/out.md' - > '${job}/out.jsonl'\n` +
     `${prompt}\nEOF_8K2JQ0ZT\n`;
   const r = spawnSync("/bin/zsh", ["-c", script], { env: { ...env, PATH: `${path.join(PLUGIN_ROOT, "bin")}:${env.PATH}` }, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
@@ -677,14 +677,14 @@ test("a follow-up runs in the thread's run folder with --conversation, from anot
 
   setScenario({ echoConversation: true, result: { response: "second answer" } });
   const out = path.join(job, "out-2.md");
-  r = cli(["exec", "-C", project, "resume", "conv-1", "--skip-git-repo-check", "--json", "-m", "gemini-4-hydrogen", "-c", "model_reasoning_effort=low", "-o", out, "-"], { cwd: base });
+  r = cli(["exec", "-C", project, "resume", "conv-1", "--skip-git-repo-check", "--json", "-m", "gemini-helium", "-c", "model_reasoning_effort=low", "-o", out, "-"], { cwd: base });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.lines[0]), INIT());
   assert.deepEqual(JSON.parse(r.last), { type: "turn.completed", thread_id: "conv-1" });
   assert.equal(fs.readFileSync(out, "utf8"), "second answer");
   const second = recorded();
   assert.equal(second.cwd, first.cwd, "the same run folder");
-  assert.deepEqual(second.argv.slice(0, 3), ["--model=gemini-4-hydrogen-low", `--add-dir=${project}`, "--conversation=conv-1"]);
+  assert.deepEqual(second.argv.slice(0, 3), ["--model=gemini-helium-low", `--add-dir=${project}`, "--conversation=conv-1"]);
   assert.equal(second.policy.mode, "read-only", "without -s, the follow-up is read-only");
   assert.deepEqual(second.policy.writeRoots, []);
   assert.ok(second.argv.includes(`--settings=${JSON.stringify({ agentMode: "", permissions: { allow: [commandRule(second.policy), "mcp(*)"] } })}`));

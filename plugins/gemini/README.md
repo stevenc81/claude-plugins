@@ -94,7 +94,7 @@ Sends a prompt to a model and returns its answer exactly as the model wrote it.
 
 ```bash
 /gemini:ask what changed in the latest Node.js release?
-/gemini:ask --model gemini-4-hydrogen-high explain this error in plain words
+/gemini:ask --model gemini-helium-high explain this error in plain words
 /gemini:ask --file ./notes.md --file ./plan.md which plan is riskier?
 /gemini:ask --dir ./core/libs/imgqsort how does ./core/libs/imgqsort/blur.cpp compute the blur score?
 /gemini:ask --prompt-file /tmp/prompt-compare.md
@@ -104,8 +104,8 @@ Sends a prompt to a model and returns its answer exactly as the model wrote it.
 /gemini:ask --json summarize this thread
 ```
 
-- `--model <id>` takes any ID from `agy models`. The default is `gemini-4-hydrogen-medium`. Hydrogen and Neon have the efforts low, medium, high and xhigh. Carbon has low, medium and high. An unknown ID fails with a message telling you to run `agy models`.
-- Neon, Carbon and Hydrogen share the "Gemini Models" quota, and `/gemini:review` uses it too (agy 1.5.20, `agy -p /usage`).
+- `--model <id>` takes any ID from `agy models`. The default is `gemini-helium-medium`. Helium and Neon have the efforts low, medium, high and xhigh. Carbon has low, medium and high. An unknown ID fails with a message telling you to run `agy models`.
+- The Gemini models share one "Gemini Models" quota, and `/gemini:review` uses it too (agy 1.6.3, `agy -p /usage`).
 - The prompt can be up to 720,000 bytes, with its file and folder lists and the tool rule. That was about 165k tokens in a test. Pass larger inputs with `--file`: Gemini then reads only the pages it looks for.
 - `agy` 1.4.3 shows the model only the first 192,000 bytes of a message, counting its own wrapper of about 400 bytes. It drops the rest without an error. On 1.4.5 the cap is still about 192,000 bytes (one run), and the model now sees a `<truncated N bytes>` note and may try tools. I have not checked whether 1.4.3 shows that note. So a prompt over 190,000 bytes goes in parts of up to 180,000 bytes, cut at line ends, each in its own turn of one `agy` session. Each part asks Gemini to reply with only OK. The next part goes only after that reply, in any case, with spaces or a final period. Any other reply, a refused tool or an error stops the run with an error that names the part. The last message holds the text from the arguments, the file and folder lists and the tool rule. Only its answer is returned. `tokens` counts the whole session. `agy` applies `--json-schema` to every turn of a session, also on 1.4.5 (2 runs), although its `--help` says the schema is "only applicable to the final result". So with `--schema` the parts go in one session without the schema, and the last message goes with the schema into the same conversation, in a second session, in the time that is left. `tokens` then comes from the second session. I have not checked whether it counts the parts' turns, or tested this path live.
 - When a conversation grows past `agy`'s compaction threshold, `agy` replaces the earlier turns with a summary, without an error. Gemini then no longer has the whole input, so a prompt in parts that `agy` compacts fails with an error. Any run also fails when an error step comes before the compaction, or when a compacted run ends with an empty answer. That is how a too-large media file shows up (see [Media](#media)). Any other run that compacts returns its answer, with `compacted: true` in `--json` and a note after the answer.
@@ -220,7 +220,7 @@ Yes. This plugin is Antigravity-specific and runs independently of other plugins
 
 - A run that `agy` cut off at its own time limit, with a usable partial result, is not an error. The plugin returns that result, marked as timed out. A cutoff before any answer is an error.
 
-Why Neon: it replaced Argon, which `agy` 1.5.20 no longer lists. I have not compared Neon high with Carbon or Hydrogen.
+Why Neon: it replaced Argon, which `agy` 1.5.20 no longer lists. I have not compared Neon high with Carbon or Helium.
 
 `agy models` prints the current model IDs. `/gemini:setup` checks the review model and the `/gemini:ask` default, so a rename shows up there first.
 
@@ -264,7 +264,7 @@ node tests/smoke-review.mjs
 
 This feeds a small synthetic response with deliberately false claims and asserts that (a) the agent returned at least one contradicted/uncertain verdict and (b) at least one claim cites a source URL.
 
-Run this after an `agy` update, on `gemini-4-hydrogen-low` (about 30 seconds):
+Run this after an `agy` update, on `gemini-helium-low` (about 30 seconds):
 
 ```bash
 node tests/smoke-agy.mjs

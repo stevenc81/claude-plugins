@@ -43,10 +43,10 @@ Each cell gives the vendor, the exact model name to pass, and the effort. The or
 |---|---|---|
 | Coding, shell and deploy work, research that runs code | Claude `opus`, xhigh | Codex `gpt-6.3-astra`, xhigh |
 | Front-end, debugging, root cause, code review | Codex `gpt-6.3-astra`, max | Gemini `gemini-4-neon`, high |
-| Math | Codex `gpt-6.1-sol`, max | Gemini `gemini-4-neon`, high |
+| Math | Codex `gpt-6.3-astra`, max | Gemini `gemini-4-neon`, high |
 | Analysis, reports, documents | Claude `opus`, max | Codex `gpt-6.3-astra`, max |
 | Judgment, planning, critique | Gemini `gemini-4-neon`, high | Claude `opus`, medium |
-| Web research and fact check | Codex `gpt-6.1-sol`, max, with `--search` | Claude `opus`, medium |
+| Web research and fact check | Codex `gpt-6.3-astra`, max, with `--search` | Claude `opus`, medium |
 | Video or audio input | Gemini `gemini-4-neon`, high | None: only Gemini takes this input |
 | Bulk simple work and speed-critical short answers: extraction, classification, short summaries | Claude `haiku`, low | Gemini `gemini-4-neon`, low |
 
@@ -184,7 +184,7 @@ Do this only when the user asks.
 1. Read numbers only from the boards in `evidence.md`, "Sources used", as each row there says. Use two readers, one on Claude and one on Codex: Gemini cannot open web pages ("Pick the model" rule 4). Test the tools locally.
 2. When the readers disagree, check the fact yourself. Before a quote changes a row or a board's status, find the quote on the page yourself: a reader once quoted a sentence that the page does not have.
 3. Compare two models by their 95% intervals, or by the ranges of 3 or more runs. If these overlap, the models tie. If not, one leads. A board with neither shows no lead.
-4. Change a model in a row only when a board shows a lead over it, when its vendor drops it or moves its alias to a new version, or when a tie lets a model leave the table. If a board changes only one job of a shared row, give that job its own row. For the effort, use the first of these that exists: the lowest effort in the model's own top tie on the row's board, the only effort that the board measured, the vendor's advice, the model's effort in the nearest measured row. Write each exception, with its reason, in "Why each choice".
+4. Use only the newest version of each model family, also when no board lists it yet: the user decided this on 2026-12-23. Replace an older version first. Apart from that, change a model in a row only when a board shows a lead over it, when its vendor drops it or moves its alias to a new version, or when a tie lets a model leave the table. If a board changes only one job of a shared row, give that job its own row. For the effort, use the first of these that exists: the lowest effort in the model's own top tie on the row's board, the only effort that the board measured, the vendor's advice, the model's effort in the nearest measured row. Write each exception, with its reason, in "Why each choice".
 5. Add or drop a board only when the user asks. If a used board shows a sign that it now fails a test, such as a new sponsor, tell the user. A board can decide a row only if it measures the row's job, lists models of two or more vendors in the table, and passes these 2 tests:
    1. Own runs: the operator runs every model itself, with one disclosed setup rule for all. "The same harness for all" and "each model in its own vendor's CLI" both pass. If the setup differs between rows, compare only rows with the same setup. Scores that model makers submit, or that are copied from other boards, fail. A board that a model maker runs or funds fails, and so does a board that ranks its operator's own product. Write the operator's other paid work for labs in its row.
    2. Sound questions: the questions are private, held back, or newer than the model, and no independent audit found errors in 20% or more of the tasks. A model released after a contest fails this test on that contest.

@@ -37,7 +37,7 @@ EOF
 cd plugins/antigravity
 npm test                              # unit tests; need no agy
 node tests/live/sandbox-probe.mjs     # the sandbox, with sandbox-exec; needs no agy
-node tests/live/acceptance.mjs A8     # one live case; real agy runs on gemini-4-hydrogen-low
+node tests/live/acceptance.mjs A8     # one live case; real agy runs on gemini-helium-low
 ```
 
 The notes on the tests are in [design, section 8](docs/design.md#8-tests).

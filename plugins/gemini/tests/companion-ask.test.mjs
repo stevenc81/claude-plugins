@@ -92,7 +92,7 @@ test("ask uses the default model, runs from a fresh temp folder and removes it",
   const out = await captureStdout(() => handleAsk([], { stdin: "Reply with PONG." }));
   assert.equal(out, "PONG\n\n[conversation] c-1\n");
   assert.equal(seen.model, DEFAULT_ASK_MODEL);
-  assert.equal(DEFAULT_ASK_MODEL, "gemini-4-hydrogen-medium");
+  assert.equal(DEFAULT_ASK_MODEL, "gemini-helium-medium");
   assert.equal(seen.prompt, `Reply with PONG.\n\n${toolRule()}`);
   assert.equal(seen.addDirs, undefined);
   assert.equal(seen.jsonSchema, undefined);
