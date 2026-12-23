@@ -14,7 +14,7 @@ The rules are in [`skills/conduct/SKILL.md`](skills/conduct/SKILL.md). The bench
 - The Codex CLI (`codex`), signed in. It is needed only for jobs that the plan gives to Codex.
 - For jobs that the plan gives to Gemini: the Antigravity CLI (`agy`), signed in, and one plugin from this marketplace:
   - On macOS: the [antigravity plugin](../antigravity/README.md). Gemini jobs then run through `antigravity exec`, with commands in a sandbox.
-  - On other systems: the [gemini plugin](../gemini/README.md). Gemini jobs then run through `/gemini:ask` and `/gemini:review`, with no commands.
+  - On other systems: the [gemini plugin](../gemini/README.md). Gemini jobs then run through `/gemini:ask`, with no commands.
 
 Conduct picks the Gemini route by itself (`skills/conduct/SKILL.md`, "How to call each vendor"). If you have both plugins on macOS, it uses the antigravity plugin. The plugin runs Codex through the Codex CLI, so it does not need OpenAI's codex plugin.
 

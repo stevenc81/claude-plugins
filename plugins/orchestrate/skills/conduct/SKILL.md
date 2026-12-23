@@ -25,7 +25,7 @@ If the user's answer would change the work and you cannot find it yourself, ask 
 
 ## Standing rules
 
-- Run the conductor on Claude Opus 5.5 at high effort. If this session runs on another model, say so once at the start.
+- Run the conductor on Claude Opus at high effort. If this session runs on another model, say so once at the start.
 - Keep the team small.
 - Choose models by capability only, except in "Low-cost mode".
 
@@ -33,46 +33,43 @@ If the user's answer would change the work and you cannot find it yourself, ask 
 
 1. Find the row that matches the job. If no row fits, use the nearest row. Use the first choice, at the effort in the table.
 2. Pick another model from the table, or another effort, when the job needs it. Examples: the job mixes two rows, a teammate already holds the context, or the input is too long for the model (`evidence.md`, "Long context and media"). Check that the next model can hold the input too. Write the reason in the plan.
-3. For an independent check or a critic, use the first model in the check's own row (such as "Debugging, root cause, code review") whose vendor differs from the vendor that did the work.
+3. For an independent check or a critic, use the first model in the check's own row (such as "Front-end, debugging, root cause, code review") whose vendor differs from the vendor that did the work.
 4. If the job needs tools that the row's model lacks, pick by tools. Claude teammates have the Claude Code tools, but a specialist has no MCP tools. Codex reads any file and runs code. Gemini searches the web and reads the files and folders you pass to it, but its own tools cannot open web pages (gemini plugin README, "`/gemini:ask`"). On the ask route, Gemini runs no code or commands. On the exec route, Gemini runs code and commands in a sandbox, and with the network key a command can open web pages (antigravity plugin `docs/design.md`, section 5, "What a command can do").
 5. If a job fails, follow "Results and retries".
 
-On most rows, no board separates the first choice from the second, so the order is a default, not a proven ranking. "Why each choice" in `evidence.md` gives the reason for each row, and names the rows where a board shows a lead.
-
-The second choice is on another vendor, so that a job can move on when one vendor's usage limit runs out. A row where no other vendor can do the job says "None".
+Each cell gives the vendor, the exact model name to pass, and the effort. The order is a default, not a proven ranking: see "Why each choice" in `evidence.md`. The second choice is on another vendor, so that a job can move on when one vendor's usage limit runs out.
 
 | Job | First choice | Second choice |
 |---|---|---|
-| Coding, shell and deploy work, research that runs code | Claude Fable 5.2, xhigh | Codex gpt-6.3-astra, xhigh |
-| Front-end | Codex gpt-6.3-astra, max | Claude Fable 5.2, xhigh |
-| Debugging, root cause, code review | Codex gpt-6.3-astra, xhigh | Gemini 4 Neon, high |
-| Math | Codex gpt-6.1-sol, max | Claude Opus 5.5, high |
-| Analysis, reports, documents | Claude Opus 5.5, max | Codex gpt-6.3-astra, max |
-| Judgment, planning, critique | Gemini 4 Neon, high | Claude Fable 5.2, high |
-| Web research and fact check | Codex gpt-6.1-sol, max, with `--search` | Claude Opus 5.5, medium |
-| Video or audio input | Gemini 4 Neon, high | None |
-| Bulk simple work and speed-critical short answers: extraction, classification, short summaries | Claude Haiku 5.5, low. Use medium for several steps. | Gemini 4 Hydrogen, low. Use medium for several steps. |
+| Coding, shell and deploy work, research that runs code | Claude `opus`, xhigh | Codex `gpt-6.3-astra`, xhigh |
+| Front-end, debugging, root cause, code review | Codex `gpt-6.3-astra`, max | Gemini `gemini-4-neon`, high |
+| Math | Codex `gpt-6.1-sol`, max | Gemini `gemini-4-neon`, high |
+| Analysis, reports, documents | Claude `opus`, max | Codex `gpt-6.3-astra`, max |
+| Judgment, planning, critique | Gemini `gemini-4-neon`, high | Claude `opus`, medium |
+| Web research and fact check | Codex `gpt-6.1-sol`, max, with `--search` | Claude `opus`, medium |
+| Video or audio input | Gemini `gemini-4-neon`, high | None: only Gemini takes this input |
+| Bulk simple work and speed-critical short answers: extraction, classification, short summaries | Claude `haiku`, low | Gemini `gemini-4-neon`, low |
 
 Images and screenshots: use the model that already does the job. Gemini ("How to call each vendor") and Codex (its image tool, with `-s workspace-write`) make images.
 
 PDFs and documents: Claude reads PDFs. Gemini also reads charts that exist only as pixels. Codex needs the text, or page images passed with `-i`. Pick by the job.
 
-Use only the models in this section, each through its own vendor's tool (see "How to call each vendor"). Give Claude Haiku 5.5 only short jobs.
+Use only the models in this section, each through its own vendor's tool (see "How to call each vendor"). Give `haiku` only short jobs.
 
 ## Effort
 
 The table sets the effort for each job. Change it only for a reason written in the plan ("Pick the model" rule 2), in "Low-cost mode", or for these rules. Never go below low.
 
-- Claude: if a job will run over 30 minutes, raise it to xhigh if it is lower. Anthropic advises this. Raise a job to max only where the table sets max, or to retry a job that failed at xhigh.
+- Claude: if a job will run over 30 minutes, raise it to xhigh if it is lower. Raise a job to max only where the table sets max, or to retry a job that failed at xhigh.
 - Codex: use ultra only for work that splits into independent parts. No test shows that it helps the GPT-6 models.
-- Gemini: never run Hydrogen below medium for speech in video. At low, it lost the last spoken word of a video (gemini plugin README, "Media").
+- Bulk simple work: use medium if the job has several steps.
 - If speed matters more than quality, lower the effort by one step. Speed and "Low-cost mode" together lower an effort by one step at most.
 
 ## Low-cost mode
 
-Use low-cost mode only when the user asks for it, for one vendor or for all. Write it in the plan. It stays on until the user ends it. Apply it once to each model choice on that vendor, after the other rules, also to a next model and to the checks in "Checking a thesis". A retry keeps the changed choice.
+Use low-cost mode only when the user asks for it, for one vendor or for all. It stays on until the user ends it. Apply it once to each model choice on that vendor, after the other rules, also to a next model and to the checks in "Checking a thesis". A retry keeps the changed choice.
 
-Low-cost mode keeps the vendor and the model, and lowers the effort by one step. A job at low stays at low, and the "Effort" rules still apply. The costs, and what the lower step loses, are in `evidence.md`, "Plans, quotas and prices".
+Low-cost mode keeps the vendor and the model, and lowers the effort by one step. A job at low stays at low. The costs, and what the lower step loses, are in `evidence.md`, "Low-cost step".
 
 ## Teammate prompts
 
@@ -88,7 +85,7 @@ A new teammate does not see this conversation. Start every teammate prompt with 
 
 ## How to call each vendor
 
-- Claude: the Agent tool. Set both `model` (`opus`, `haiku` or `fable`) and `effort` (low, medium, high, xhigh, max). If the specialists plugin is installed, follow its `delegate` skill to pick or create the specialist. Two specialists of one area that run at the same time can overwrite each other's memory: tell all but one of them in the brief not to write memory.
+- Claude: the Agent tool. Set both `model` and `effort` (low, medium, high, xhigh, max). If the specialists plugin is installed, follow its `delegate` skill to pick or create the specialist. Two specialists of one area that run at the same time can overwrite each other's memory: tell all but one of them in the brief not to write memory.
 - Codex, one job: only the conductor runs Codex (item 6 in "Teammate prompts"). In one Bash call, with the Bash tool's `run_in_background: true`, run `ps -o pgid=,lstart= -p $$ > '<temp>/<job>/pgid'; tee '<temp>/<job>/prompt.md' <<'<end>' | codex exec --skip-git-repo-check --json -C '<project>' -s <sandbox> -m <model> -c model_reasoning_effort=<effort> -o '<temp>/<job>/out.md' - > '<temp>/<job>/out.jsonl'`, then the prompt, then `<end>` on its own line. `tee` saves the prompt and gives Codex the same bytes. The `pgid` file holds the call's process group and the start time of its leader, the shell, for "Stop a job". `out.md` gets only the final answer. The efforts are low, medium, high, xhigh, max and ultra.
   - Make a new folder for each attempt: `<temp>/<job>/` for the first, then `<temp>/<job>-2/`, and so on. Keep all its files there. `<end>` is `EOF_` and 8 random capitals or digits, new for each call, and no line of the prompt may equal it. The quoted `<<'<end>'` keeps quotes, `$(...)` and backticks in the prompt from running in the shell. Never put the prompt in the command's arguments. Single-quote each path in a command, as shown, and write each `'` inside a path as `'\''`.
   - For a JSON answer, add `--output-schema '<temp>/<job>/schema.json'`.
@@ -100,12 +97,12 @@ A new teammate does not see this conversation. Start every teammate prompt with 
   - Pass images with `-i '<file>'`.
   - If a model name fails, check `~/.codex/models_cache.json`.
 - Do not use the `codex:codex-rescue` agent or the `/codex:*` commands for teammates. The agent cannot set max or ultra, may rewrite the prompt, and resumes only "the last" task. Only the user can run `/codex:review` and `/codex:adversarial-review`.
-- Gemini: always pass the model, with the effort from the plan. The IDs are `gemini-4-neon-<effort>` and `gemini-4-hydrogen-<effort>`, each with low, medium, high or xhigh.
+- Gemini: always pass the model, with the effort from the plan: low, medium, high or xhigh. On the ask route, that is always `--model <model>-<effort>`.
   - The Gemini route: at the start, run `uname -s; command -v antigravity` once. If it prints `Darwin` and a path, the route is exec, through the antigravity plugin. Else it is ask, through the gemini plugin. The route applies to every Gemini job.
   - Images on the exec route: one job with `-s read-only` that asks for the image. For untrusted input, add `--untrusted`, as "Other jobs on the exec route" says. If the JSONL has no `image.saved` line, the job failed (antigravity plugin `docs/design.md`, section 6, "Images").
   - Images on the ask route: `/gemini:ask --image-out` (gemini plugin README).
   - Run the `/gemini:*` commands with the Skill tool (`gemini:ask`). Item 6 in "Teammate prompts" says which ones a teammate runs.
-  - Other jobs on the exec route: run "Codex, one job" with `antigravity` in place of `codex`. Pass the model as `-m gemini-4-<family>` and the effort as `-c model_reasoning_effort=<effort>`. The other Codex rules apply too, with these differences:
+  - Other jobs on the exec route: run "Codex, one job" with `antigravity` in place of `codex`. Pass the model with `-m` and the effort as `-c model_reasoning_effort=<effort>`. The other Codex rules apply too, with these differences:
     - Pass each input folder with `--read-root '<folder>'`, and each input file with `-i '<file>'`. Without `--untrusted`, Gemini's commands can also read the rest of the disk, as Codex can, except `~/.gemini` and the plugin's state (antigravity plugin `docs/design.md`, section 5, "What a command can do").
     - Use `-s workspace-write` only for a job that must change files: code that saves temp output also runs in `-s read-only` (antigravity plugin `docs/design.md`, section 5, "What a command can do").
     - For untrusted input or `--search`, use `-s read-only --untrusted` with no profile and no `sandbox_mode` check: "Untrusted input on Codex" does not apply. `--untrusted` limits reads under `~` and the temp folders to the job's folders and files (antigravity plugin `docs/design.md`, section 5, "Modes"). Give the job only the folders and files that its brief names: `-C` is one of them, or `'<temp>/<job>'` for a web-only job.
@@ -113,7 +110,7 @@ A new teammate does not see this conversation. Start every teammate prompt with 
     - A job that needs a server starts it and uses it in one command (antigravity plugin `docs/design.md`, section 5, "The wrapper").
     - Keep the prompt under 180,000 bytes, and put large inputs in files: the CLI adds its run rules and has a cap (antigravity plugin `docs/design.md`, section 3, "Flags").
     - The antigravity plugin's `docs/design.md` holds the other rules, and section 3 holds the exit codes.
-  - Other jobs on the ask route: write the prompt to `<temp>/<job>/prompt.md`. Then run `/gemini:ask --background --model <id> --prompt-file <temp>/<job>/prompt.md`. The gemini plugin's README holds the other rules: files and folders (`--file`, `--dir`), follow-ups (`--resume`), media formats and sizes, JSON answers (`--schema`) and the prompt cap.
+  - Other jobs on the ask route: write the prompt to `<temp>/<job>/prompt.md`. Then run `/gemini:ask --background --model <model>-<effort> --prompt-file <temp>/<job>/prompt.md`. The gemini plugin's README holds the other rules: files and folders (`--file`, `--dir`), follow-ups (`--resume`), media formats and sizes, JSON answers (`--schema`) and the prompt cap.
 
 ### Codex, a follow-up
 
@@ -187,7 +184,7 @@ Do this only when the user asks.
 1. Read numbers only from the boards in `evidence.md`, "Sources used", as each row there says. Use two readers, one on Claude and one on Codex: Gemini cannot open web pages ("Pick the model" rule 4). Test the tools locally.
 2. When the readers disagree, check the fact yourself. Before a quote changes a row or a board's status, find the quote on the page yourself: a reader once quoted a sentence that the page does not have.
 3. Compare two models by their 95% intervals, or by the ranges of 3 or more runs. If these overlap, the models tie. If not, one leads. A board with neither shows no lead.
-4. Change a model in a row only when a board shows a lead over it, or when its vendor drops it. A tie changes a row only if that removes a model from the table. A board changes only the job that it measures: if that job shares a row, give it its own row. Set each effort to the lowest effort that the row's board shows in the model's own top tie. If the board measured one effort, use that one. If the board shows no such tie, keep the model's effort. If no board measures the job, follow the vendor's advice. If a choice is still open, as for a model that is new to the row, use its effort in the row of the nearest measured job.
+4. Change a model in a row only when a board shows a lead over it, when its vendor drops it or moves its alias to a new version, or when a tie lets a model leave the table. If a board changes only one job of a shared row, give that job its own row. For the effort, use the first of these that exists: the lowest effort in the model's own top tie on the row's board, the only effort that the board measured, the vendor's advice, the model's effort in the nearest measured row. Write each exception, with its reason, in "Why each choice".
 5. Add or drop a board only when the user asks. If a used board shows a sign that it now fails a test, such as a new sponsor, tell the user. A board can decide a row only if it measures the row's job, lists models of two or more vendors in the table, and passes these 2 tests:
    1. Own runs: the operator runs every model itself, with one disclosed setup rule for all. "The same harness for all" and "each model in its own vendor's CLI" both pass. If the setup differs between rows, compare only rows with the same setup. Scores that model makers submit, or that are copied from other boards, fail. A board that a model maker runs or funds fails, and so does a board that ranks its operator's own product. Write the operator's other paid work for labs in its row.
    2. Sound questions: the questions are private, held back, or newer than the model, and no independent audit found errors in 20% or more of the tasks. A model released after a contest fails this test on that contest.
